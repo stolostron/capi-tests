@@ -3597,6 +3597,95 @@ func TestHasServicePrincipalCredentials(t *testing.T) {
 	}
 }
 
+// TestWorkloadIdentityConfig tests detection, partial-configuration reporting and the
+// environment forwarded to gen.sh.
+func TestWorkloadIdentityConfig(t *testing.T) {
+	tests := []struct {
+		name         string
+		aso, aro     string
+		oidcRG       string
+		envSelector  string
+		wantComplete bool
+		wantSet      int
+		wantEnv      map[string]string
+	}{
+		{name: "all empty", wantSet: 0},
+		{name: "only ASO", aso: "aso", wantSet: 1},
+		{name: "missing OIDC resource group", aso: "aso", aro: "aro", wantSet: 2},
+		{
+			name: "complete without env selector", aso: "aso", aro: "aro", oidcRG: "rg",
+			wantComplete: true, wantSet: 3,
+			wantEnv: map[string]string{"USER_ASSIGNED_IDENTITY_ASO": "aso", "USER_ASSIGNED_IDENTITY_ARO": "aro", "OICD_RESOURCE_GROUP": "rg"},
+		},
+		{
+			name: "complete with env selector", aso: "aso", aro: "aro", oidcRG: "rg", envSelector: "int",
+			wantComplete: true, wantSet: 3,
+			wantEnv: map[string]string{"USER_ASSIGNED_IDENTITY_ASO": "aso", "USER_ASSIGNED_IDENTITY_ARO": "aro", "OICD_RESOURCE_GROUP": "rg", "ENV": "int"},
+		},
+		{name: "env selector alone is not configuration", envSelector: "int", wantSet: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &TestConfig{
+				AzureUserAssignedIdentityASO: tc.aso,
+				AzureUserAssignedIdentityARO: tc.aro,
+				AzureOIDCResourceGroup:       tc.oidcRG,
+				AzureWorkloadIdentityEnv:     tc.envSelector,
+			}
+			if got := c.HasWorkloadIdentityConfig(); got != tc.wantComplete {
+				t.Errorf("HasWorkloadIdentityConfig() = %v, want %v", got, tc.wantComplete)
+			}
+			set, missing := c.WorkloadIdentityVarStatus()
+			if len(set) != tc.wantSet || len(set)+len(missing) != len(WorkloadIdentityVarNames) {
+				t.Errorf("WorkloadIdentityVarStatus() = set %v, missing %v; want %d set", set, missing, tc.wantSet)
+			}
+			got := c.WorkloadIdentityEnv()
+			if len(got) != len(tc.wantEnv) {
+				t.Fatalf("WorkloadIdentityEnv() = %v, want %v", got, tc.wantEnv)
+			}
+			for k, v := range tc.wantEnv {
+				if got[k] != v {
+					t.Errorf("WorkloadIdentityEnv()[%s] = %q, want %q", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+// TestNewTestConfig_WorkloadIdentityEnv verifies the env selector comes from CAPI_WI_ENV,
+// not the generic (POSIX shell) ENV variable.
+func TestNewTestConfig_WorkloadIdentityEnv(t *testing.T) {
+	t.Setenv("USER_ASSIGNED_IDENTITY_ASO", "aso")
+	t.Setenv("USER_ASSIGNED_IDENTITY_ARO", "aro")
+	t.Setenv("OICD_RESOURCE_GROUP", "rg")
+	t.Setenv("ENV", "/home/user/.shrc")
+	t.Setenv("CAPI_WI_ENV", "")
+
+	if got := NewTestConfig().WorkloadIdentityEnv(); got["ENV"] != "" {
+		t.Errorf("generic ENV must not be forwarded, got ENV=%q", got["ENV"])
+	}
+
+	t.Setenv("CAPI_WI_ENV", "int")
+	if got := NewTestConfig().WorkloadIdentityEnv(); got["ENV"] != "int" {
+		t.Errorf("CAPI_WI_ENV should map to ENV, got %q", got["ENV"])
+	}
+}
+
+// TestDetectAzureAuthMode_IgnoresWorkloadIdentity verifies workload identity variables do
+// not change test-runner authentication detection (they only configure the controllers).
+func TestDetectAzureAuthMode_IgnoresWorkloadIdentity(t *testing.T) {
+	t.Setenv("USER_ASSIGNED_IDENTITY_ASO", "aso")
+	t.Setenv("USER_ASSIGNED_IDENTITY_ARO", "aro")
+	t.Setenv("OICD_RESOURCE_GROUP", "rg")
+	t.Setenv("AZURE_CLIENT_ID", "id")
+	t.Setenv("AZURE_CLIENT_SECRET", "secret")
+	t.Setenv("AZURE_TENANT_ID", "tenant")
+
+	if got := DetectAzureAuthMode(t); got != AzureAuthModeServicePrincipal {
+		t.Errorf("DetectAzureAuthMode() = %q, want %q when SP and WI variables coexist", got, AzureAuthModeServicePrincipal)
+	}
+}
+
 // TestGetAzureAuthDescription tests the GetAzureAuthDescription function.
 func TestGetAzureAuthDescription(t *testing.T) {
 	tests := []struct {

@@ -235,6 +235,15 @@ func TestInfrastructure_GenerateResources(t *testing.T) {
 		SetEnvVar(t, "AZURE_SUBSCRIPTION_NAME", config.AzureSubscriptionName)
 	}
 
+	// Forward workload identity configuration to gen.sh when it is complete. This only
+	// affects how the controllers authenticate; test-runner auth is unchanged.
+	if wiEnv := config.WorkloadIdentityEnv(); wiEnv != nil {
+		for k, v := range wiEnv {
+			SetEnvVar(t, k, v)
+		}
+		PrintToTTY("Forwarding Azure workload identity configuration to YAML generation\n")
+	}
+
 	PrintToTTY("Workload cluster namespace: %s\n", config.WorkloadClusterNamespace)
 
 	// Change to repository directory for script execution

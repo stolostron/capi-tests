@@ -353,6 +353,32 @@ export AZURE_TENANT_ID=$(az account show --query tenantId -o tsv)
 export AZURE_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 ```
 
+#### Optional: Workload Identity for the CAPZ/ASO controllers
+
+Workload identity is **not** a third runner-authentication option. The test runner still
+authenticates with a service principal or Azure CLI (above); workload identity only changes
+how the CAPZ/ASO controllers authenticate, using federated user-assigned managed identities
+instead of a client secret. It is opt-in and requires a **pre-configured, OIDC-enabled external
+management cluster** (`USE_KUBECONFIG`): the Kind cluster created by this suite has no OIDC
+issuer reachable by Azure, so it fails early in Phase 01 if combined with workload identity.
+
+```bash
+export USER_ASSIGNED_IDENTITY_ASO=<aso-identity-name>      # user-assigned identity for ASO
+export USER_ASSIGNED_IDENTITY_ARO=<aro-identity-name>      # user-assigned identity for ARO
+export OICD_RESOURCE_GROUP=<oidc-issuer-resource-group>    # resource group hosting the OIDC issuer
+export CAPI_WI_ENV=int                                     # optional: forwarded to gen.sh as ENV
+```
+
+Notes:
+- The `OICD` spelling matches the existing `gen.sh` support in cluster-api-installer.
+- `CAPI_WI_ENV` is used instead of `ENV` because `ENV` is also a POSIX shell variable.
+- Setting only some of the three identity variables fails Phase 01
+  (`TestCheckDependencies_AzureWorkloadIdentity`); setting none skips the check.
+- If service principal variables are also set, gen.sh may treat the run as CI and skip identity
+  discovery; Phase 01 logs a warning. Verify the generated credentials YAML has non-empty IDs.
+- Not yet covered: an end-to-end run proving the controllers receive federated tokens and
+  reconcile Azure resources (tracked in ARO-24292).
+
 ### Repository Configuration
 - `ARO_REPO_URL` - cluster-api-installer URL (default: RadekCap/cluster-api-installer)
 - `ARO_REPO_BRANCH` - Branch to use (default: `ARO-ASO`)

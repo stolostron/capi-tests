@@ -459,6 +459,66 @@ func TestCheckDependencies_AzureAuthentication(t *testing.T) {
 	}
 }
 
+// TestCheckDependencies_AzureWorkloadIdentity validates the optional Azure workload
+// identity configuration for the CAPZ/ASO controllers. It is independent of test-runner
+// authentication (service principal or Azure CLI), which is still required.
+//
+//   - None of USER_ASSIGNED_IDENTITY_ASO / USER_ASSIGNED_IDENTITY_ARO / OICD_RESOURCE_GROUP
+//     set: skipped.
+//   - Some but not all set: fails, since that is almost certainly a mistake.
+//   - All set: requires a pre-configured external management cluster (USE_KUBECONFIG),
+//     because the Kind cluster created by this suite has no OIDC issuer and its controllers
+//     cannot obtain federated tokens; also requires working runner authentication.
+func TestCheckDependencies_AzureWorkloadIdentity(t *testing.T) {
+	config := NewTestConfig()
+	if !config.HasProvider("aro") {
+		t.Skip("Skipping Azure workload identity check (provider is not aro)")
+	}
+
+	setVars, missingVars := config.WorkloadIdentityVarStatus()
+	if len(setVars) == 0 {
+		t.Skip("Workload identity not configured (USER_ASSIGNED_IDENTITY_ASO/ARO, OICD_RESOURCE_GROUP unset) - skipping")
+	}
+	if len(missingVars) > 0 {
+		t.Fatalf("Incomplete Azure workload identity configuration.\n"+
+			"Set: %v\n"+
+			"Missing: %v\n\n"+
+			"Workload identity requires all of the following to be set together:\n"+
+			"  export USER_ASSIGNED_IDENTITY_ASO=<aso-identity-name>\n"+
+			"  export USER_ASSIGNED_IDENTITY_ARO=<aro-identity-name>\n"+
+			"  export OICD_RESOURCE_GROUP=<oidc-issuer-resource-group>",
+			setVars, missingVars)
+	}
+
+	if !config.IsExternalCluster() {
+		t.Fatalf("Azure workload identity is configured but the management cluster is suite-created Kind.\n" +
+			"A Kind cluster created by this suite has no OIDC issuer reachable by Azure, so the CAPZ and ASO\n" +
+			"controllers cannot authenticate with federated tokens.\n\n" +
+			"Use a pre-configured OIDC-enabled management cluster:\n" +
+			"  export USE_KUBECONFIG=<path-to-kubeconfig>\n" +
+			"or unset USER_ASSIGNED_IDENTITY_ASO, USER_ASSIGNED_IDENTITY_ARO and OICD_RESOURCE_GROUP.")
+	}
+
+	// Workload identity only configures the controllers; the test runner still needs Azure access.
+	if mode := DetectAzureAuthMode(t); mode == AzureAuthModeNone {
+		t.Fatalf("Workload identity is configured but the test runner has no Azure authentication.\n" +
+			"Run 'az login' or set AZURE_CLIENT_ID, AZURE_CLIENT_SECRET and AZURE_TENANT_ID.")
+	}
+
+	// gen.sh treats service principal variables as a CI signal (USE_CI), which can skip
+	// managed-identity discovery and leave the workload identity template fields empty.
+	if HasServicePrincipalCredentials() {
+		t.Logf("Warning: service principal variables and workload identity variables are both set; " +
+			"gen.sh may select the workload identity template without discovering identity IDs. " +
+			"Verify the generated credentials YAML contains non-empty client and tenant IDs.")
+	}
+
+	if config.AzureWorkloadIdentityEnv != "" {
+		t.Logf("Workload identity gen.sh environment (CAPI_WI_ENV -> ENV): %s", config.AzureWorkloadIdentityEnv)
+	}
+	t.Log("Azure workload identity configuration is complete")
+}
+
 // TestCheckDependencies_AzureEnvironment validates required Azure environment variables.
 // When using service principal authentication, AZURE_TENANT_ID is already required and set.
 // When using Azure CLI, environment variables are auto-extracted if not set.

@@ -4259,6 +4259,10 @@ const (
 // It checks for service principal credentials first (preferred for CI/automation),
 // then falls back to Azure CLI authentication.
 //
+// This describes test-runner authentication only. How the CAPZ/ASO controllers
+// authenticate (service principal secret vs workload identity) is a separate concern;
+// see TestConfig.HasWorkloadIdentityConfig.
+//
 // Service principal authentication requires:
 // - AZURE_CLIENT_ID
 // - AZURE_CLIENT_SECRET
@@ -5522,4 +5526,54 @@ func WaitForMCEController(t *testing.T, kubeContext, namespace, deploymentName s
 
 		time.Sleep(pollInterval)
 	}
+}
+
+// WorkloadIdentityVarNames lists the variables that together configure workload identity
+// for the CAPZ/ASO controllers, in the order gen.sh expects them.
+var WorkloadIdentityVarNames = []string{"USER_ASSIGNED_IDENTITY_ASO", "USER_ASSIGNED_IDENTITY_ARO", "OICD_RESOURCE_GROUP"}
+
+// WorkloadIdentityEnv returns the environment variables to forward to gen.sh for
+// workload identity: the three identity variables plus, when CAPI_WI_ENV is set,
+// ENV. The generic ENV variable is deliberately not read from the caller's
+// environment because it is also a POSIX shell variable. Returns nil unless the
+// configuration is complete.
+func (c *TestConfig) WorkloadIdentityEnv() map[string]string {
+	if !c.HasWorkloadIdentityConfig() {
+		return nil
+	}
+	env := c.workloadIdentityValues()
+	if c.AzureWorkloadIdentityEnv != "" {
+		env["ENV"] = c.AzureWorkloadIdentityEnv
+	}
+	return env
+}
+
+// workloadIdentityValues returns the configured values keyed by variable name.
+func (c *TestConfig) workloadIdentityValues() map[string]string {
+	return map[string]string{
+		"USER_ASSIGNED_IDENTITY_ASO": c.AzureUserAssignedIdentityASO,
+		"USER_ASSIGNED_IDENTITY_ARO": c.AzureUserAssignedIdentityARO,
+		"OICD_RESOURCE_GROUP":        c.AzureOIDCResourceGroup,
+	}
+}
+
+// WorkloadIdentityVarStatus splits WorkloadIdentityVarNames into the variables that are
+// set and those that are missing.
+func (c *TestConfig) WorkloadIdentityVarStatus() (set, missing []string) {
+	values := c.workloadIdentityValues()
+	for _, name := range WorkloadIdentityVarNames {
+		if values[name] != "" {
+			set = append(set, name)
+		} else {
+			missing = append(missing, name)
+		}
+	}
+	return set, missing
+}
+
+// HasWorkloadIdentityConfig reports whether all workload identity variables are set.
+// It is a presence check only; it does not validate that the identities exist in Azure.
+func (c *TestConfig) HasWorkloadIdentityConfig() bool {
+	_, missing := c.WorkloadIdentityVarStatus()
+	return len(missing) == 0
 }

@@ -734,6 +734,13 @@ type TestConfig struct {
 	CAPINamespace            string            // Namespace for CAPI controller (default: "capi-system", or "multicluster-engine" in K8S mode)
 	CAPZNamespace            string            // Namespace for CAPZ/ASO controllers (default: "capz-system", or "multicluster-engine" in K8S mode)
 
+	// Workload identity configuration (optional, ARO only). Describes how the CAPZ/ASO
+	// controllers authenticate; it does not replace test-runner authentication.
+	AzureUserAssignedIdentityASO string // USER_ASSIGNED_IDENTITY_ASO: user-assigned identity for ASO
+	AzureUserAssignedIdentityARO string // USER_ASSIGNED_IDENTITY_ARO: user-assigned identity for ARO
+	AzureOIDCResourceGroup       string // OICD_RESOURCE_GROUP: resource group hosting the OIDC issuer
+	AzureWorkloadIdentityEnv     string // CAPI_WI_ENV: optional gen.sh ENV selector (e.g. "int"), forwarded as ENV
+
 	// Management cluster mode
 	// ClusterMode specifies the management cluster deployment mode ("kind" or "mce").
 	// - "kind": Deploy local Kind cluster (default behavior)
@@ -1034,6 +1041,12 @@ func NewTestConfig() *TestConfig {
 		CheckHCPScriptPath:       GetEnvOrDefault("CHECK_HCP_SCRIPT", "../scripts/check-hcp"),
 		CAPINamespace:            getControllerNamespace(useK8S, "CAPI_NAMESPACE", "capi-system"),
 		CAPZNamespace:            providerNamespace,
+
+		// Workload identity (optional)
+		AzureUserAssignedIdentityASO: os.Getenv("USER_ASSIGNED_IDENTITY_ASO"),
+		AzureUserAssignedIdentityARO: os.Getenv("USER_ASSIGNED_IDENTITY_ARO"),
+		AzureOIDCResourceGroup:       os.Getenv("OICD_RESOURCE_GROUP"),
+		AzureWorkloadIdentityEnv:     os.Getenv("CAPI_WI_ENV"),
 
 		// Management cluster mode
 		ClusterMode: clusterMode,

@@ -88,6 +88,7 @@ jq --version
 - Authenticated via one of:
   - **Service principal** (recommended for CI): Set `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`
   - **Azure CLI** (for development): Run `az login`
+  - Optional **workload identity** for the CAPZ/ASO controllers (requires an OIDC-enabled external cluster via `USE_KUBECONFIG`; runner auth above is still required): see [CLAUDE.md](CLAUDE.md#optional-workload-identity-for-the-capzaso-controllers)
 
 ## Configuration
 
@@ -217,6 +218,11 @@ Example: `CLUSTER_DEPLOYMENT_TIMEOUT=90m make _deploy-crs` (sets Go step timeout
    export AZURE_CLIENT_SECRET=<your-client-secret>
    export AZURE_TENANT_ID=<your-tenant-id>
    export AZURE_SUBSCRIPTION_ID=<your-subscription-id>
+
+   # Optional, in addition to A or B: controller workload identity (needs USE_KUBECONFIG)
+   export USER_ASSIGNED_IDENTITY_ASO=<aso-identity-name>
+   export USER_ASSIGNED_IDENTITY_ARO=<aro-identity-name>
+   export OICD_RESOURCE_GROUP=<oidc-issuer-resource-group>
    ```
 
    If you already have an Azure CLI session and want the test suite to avoid
