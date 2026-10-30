@@ -411,6 +411,7 @@ This is validated during Check Dependencies (phase 1) to prevent late deployment
 - `CLUSTER_DELETION_TIMEOUT` - How long the in-code polling loop waits for the workload cluster to be deleted (default: `60m`, format: minutes only like `60m`, `90m`). The Makefile's `GO_STEP_DELETION_TIMEOUT` is auto-computed as this value + 15 minutes headroom.
 - `DEPLOYMENT_TIMEOUT` - **Deprecated**: Legacy timeout variable. If `CLUSTER_DEPLOYMENT_TIMEOUT` / `CLUSTER_DELETION_TIMEOUT` are not set, the system falls back to `DEPLOYMENT_TIMEOUT` for backward compatibility.
 - `DEPLOYMENT_STALL_TIMEOUT` - Stall detection timeout: if no progress (control plane ready status, machine pool replicas, infrastructure resources) for this duration, the test fails early instead of waiting for the full deployment timeout (default: `30m`, set to `0` to disable)
+- `ARO_UPGRADE_VERSION` - Opt-in control plane upgrade target (`X.Y` or `X.Y.Z`; default: empty = disabled). Used only by the standalone `make _upgrade-workload-cluster`; see README "Opt-in ARO-HCP version upgrade". `ARO_UPGRADE_NODE_POOL_VERSION` sets the node pool target (default: same as control plane).
 
 ### MCE Component Management
 - `MCE_AUTO_ENABLE` - Auto-enable MCE CAPI/CAPZ components if not found on external cluster (default: `true` when `USE_KUBECONFIG` is set)

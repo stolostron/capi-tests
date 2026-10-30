@@ -631,3 +631,36 @@ make fmt           # Format code
 ## License
 
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+
+
+## Opt-in ARO-HCP version upgrade
+
+Upgrades an existing, verified ARO-HCP cluster. Reuse the same
+`CAPI_TEST_CONTEXT_FILE`, installer output directory and management kubeconfig:
+
+```bash
+ARO_UPGRADE_VERSION=4.21 ARO_UPGRADE_NODE_POOL_VERSION=4.21 make _upgrade-workload-cluster
+```
+
+Choose versions your ARO-HCP environment supports. The target is standalone and
+not part of `make test-all`. It:
+
+1. Sets `spec.properties.version.id` on the embedded `HcpOpenShiftCluster`
+   (in `AROControlPlane`) and each owned `HcpOpenShiftClustersNodePool`
+   (in `AROMachinePool`) in the generated `aro.yaml`.
+2. Applies the control plane and waits for ASO to report the target version
+   with a current `Ready` condition and for the workload `ClusterVersion` to
+   complete.
+3. Only then applies and waits for each node pool.
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `ARO_UPGRADE_VERSION` | Control plane target, `X.Y` or `X.Y.Z`; required to opt in | Empty (disabled) |
+| `ARO_UPGRADE_NODE_POOL_VERSION` | Node pool target, not newer than the control plane | Control plane target |
+| `CLUSTER_DEPLOYMENT_TIMEOUT` | Total upgrade deadline | Existing deployment timeout |
+
+Downgrades are rejected against both `aro.yaml` and the live resources, and
+missing resources or workload kubeconfig fail before any change. Templates with
+a direct `spec.version` field are not supported. On failure, rerun with the
+same target to resume; there is no rollback. Node pool completion relies on ASO
+status, not node-by-node rollout checks.
