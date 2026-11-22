@@ -4809,3 +4809,96 @@ func TestSetupKubeconfig_LocalCluster(t *testing.T) {
 		t.Fatalf("KUBECONFIG = %q, want existing-kubeconfig", got)
 	}
 }
+
+func TestDiagnosticReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, severity string
+		observed               int
+		ready, failed          bool
+	}{
+		{"current", "True", "", 2, true, false},
+		{"stale success", "True", "", 1, false, false},
+		{"retrying", "False", "Warning", 2, false, false},
+		{"stale failure", "False", "Error", 1, false, false},
+		{"terminal failure", "False", "Error", 2, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := fmt.Sprintf(`{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":%q,"severity":%q,"observedGeneration":%d,"reason":"Example","message":"details"}]}}`,
+				tc.status, tc.severity, tc.observed)
+			ready, detail, err := diagnosticReadiness(output)
+			if ready != tc.ready || (err != nil) != tc.failed || !strings.Contains(detail, "Example details") {
+				t.Fatalf("ready=%t, detail=%q, err=%v", ready, detail, err)
+			}
+		})
+	}
+}
+
+func TestVerifyDiagnosticDestination(t *testing.T) {
+	for _, tc := range []struct {
+		name, destination, hub, rule, skip, disable, wantError string
+	}{
+		{name: "all categories enabled", destination: "/A", hub: diagnosticHubName, rule: "/RULE"},
+		{name: "wrong hub", destination: "/a", hub: "other", rule: "/rule", wantError: "event hub"},
+		{name: "missing rule", destination: "/a", hub: diagnosticHubName, wantError: "authorization rule"},
+		{name: "wrong rule", destination: "/a", hub: diagnosticHubName, rule: "/other", wantError: "authorization rule"},
+		{name: "wrong destination", destination: "/b", wantError: "storage account"},
+		{name: "missing category", destination: "/a", hub: diagnosticHubName, rule: "/rule", skip: "kube-audit", wantError: "kube-audit"},
+		{name: "disabled category", destination: "/a", hub: diagnosticHubName, rule: "/rule", disable: "csi-snapshot-controller", wantError: "csi-snapshot-controller"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs []string
+			for _, category := range diagnosticLogCategories {
+				if category != tc.skip {
+					logs = append(logs, fmt.Sprintf(`{"category":%q,"enabled":%t}`, category, category != tc.disable))
+				}
+			}
+			output := fmt.Sprintf(`{"storageAccountId":%q,"eventHubName":%q,"eventHubAuthorizationRuleId":%q,"logs":[%s]}`, tc.destination, tc.hub, tc.rule, strings.Join(logs, ","))
+			err := verifyDiagnosticDestination(output, "/a", "/rule")
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantError, err)
+			}
+		})
+	}
+}
+
+// Deployment and teardown can run in separate go test processes or be retried independently.
+func TestDiagnosticStorageLifecycle(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ACCOUNT_STATE", filepath.Join(bin, "account.json"))
+	const az = `#!/usr/bin/env bash
+set -eu
+[[ "$1 $2" == "storage account" ]]
+case "$3" in
+list)
+    if [[ -f "$ACCOUNT_STATE" ]]; then cat "$ACCOUNT_STATE"; else echo '[]'; fi ;;
+create)
+    [[ ! -f "$ACCOUNT_STATE" && " $* " == *" --location westus2 "* &&
+        " $* " == *" capi-test-run-id=run1 "* && " $* " == *" capi-test-diagnostic-namespace=ns1 "* ]]
+    echo '[{"id":"/account-id","provisioningState":"Succeeded","tags":{"capi-test-run-id":"run1","capi-test-diagnostic-namespace":"ns1"}}]' > "$ACCOUNT_STATE"
+    echo /account-id ;;
+delete)
+    [[ " $* " == *" --ids /account-id "* && -f "$ACCOUNT_STATE" ]]
+    rm "$ACCOUNT_STATE" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "az"), []byte(az), 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := &TestConfig{AzureSubscriptionID: "sub", ResourceGroupName: "rg", WorkloadClusterNamespace: "ns1", ClusterNamePrefix: "run1"}
+	for range 2 {
+		if id := createDiagnosticStorage(t, config, "westus2"); id != "/account-id" {
+			t.Fatalf("got storage ID %q", id)
+		}
+	}
+	deleteDiagnosticStorage(t, config)
+	deleteDiagnosticStorage(t, config)
+	if FileExists(os.Getenv("ACCOUNT_STATE")) {
+		t.Fatal("diagnostic account remains after teardown")
+	}
+}
