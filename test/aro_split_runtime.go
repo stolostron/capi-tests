@@ -15,6 +15,7 @@ import (
 type aroSplitCommands struct {
 	apply func(context.Context, string) error
 	run   func(context.Context, ...string) (string, error)
+	logf  func(string, ...interface{}) // optional progress logging
 }
 
 func validateAROSplitConfig(config *TestConfig) error {
@@ -256,6 +257,9 @@ func executeAROSplitPhase(config *TestConfig, phase string, commands aroSplitCom
 		return err
 	}
 	started := strings.TrimSpace(existing) != ""
+	if started && phase != "cluster" && commands.logf != nil {
+		commands.logf("CAPI Cluster already exists; skipping privileged %s setup apply and only verifying readiness", phase)
+	}
 	for _, bundle := range bundles[:3] {
 		shouldApply := phase == "identities" && (bundle.name == "prerequisites" || bundle.name == "identities") || phase == "roles" && bundle.name == "roles"
 		if shouldApply && !started && len(bundle.resources) > 0 {
@@ -304,6 +308,7 @@ func runAROSplitPhase(t *testing.T, phase string) {
 			return RunCommandQuietContext(ctx, t, "kubectl", append([]string{"--context", kubeContext, "-n", config.WorkloadClusterNamespace, "--request-timeout=30s"}, args...)...)
 		},
 	}
+	commands.logf = t.Logf
 	commands.apply = func(ctx context.Context, path string) error {
 		var output string
 		policy := RetryPolicy{MaxAttempts: DefaultApplyMaxRetries, InitialDelay: DefaultApplyRetryDelay, MaxDelay: 30 * time.Second,

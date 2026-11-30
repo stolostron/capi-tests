@@ -771,9 +771,6 @@ type TestConfig struct {
 	ASOControllerTimeout     time.Duration
 	HelmInstallTimeout       time.Duration
 
-	// Infrastructure providers
-	// InfraProviderName is the selected infrastructure provider ("aro" or "rosa").
-	// Set via INFRA_PROVIDER env var. Default: "aro".
 	// Opt-in ARO identity/RBAC provisioning with explicit credential boundaries.
 	AROSplitDeployment            bool
 	AROPreexistingIdentities      bool
@@ -781,6 +778,9 @@ type TestConfig struct {
 	ARORoleCredentialSecret       string
 	ARODeploymentCredentialSecret string
 
+	// Infrastructure providers
+	// InfraProviderName is the selected infrastructure provider ("aro" or "rosa").
+	// Set via INFRA_PROVIDER env var. Default: "aro".
 	InfraProviderName string
 	// InfraProviders holds the list of infrastructure provider configurations.
 	// Each provider defines its controllers, webhooks, and credential secrets.

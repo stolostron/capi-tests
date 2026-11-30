@@ -381,3 +381,31 @@ func TestAROSplitRequiresControlPlaneAndNodePoolWrappers(t *testing.T) {
 		}
 	}
 }
+
+// Every embedded ASO resource, including those wrapped by AROControlPlane and
+// AROMachinePool, must be bound to the deployment credential in the final bundle.
+func TestAROSplitBindsAllEmbeddedResourcesToDeploymentCredential(t *testing.T) {
+	config, data := splitTestConfig(t)
+	plan, err := splitAROResources(data, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, document := range plan.Cluster {
+		spec, _ := document["spec"].(map[string]interface{})
+		resources, _ := spec["resources"].([]interface{})
+		for _, item := range resources {
+			resource, _ := item.(map[string]interface{})
+			kind, _ := resource["kind"].(string)
+			seen[kind] = true
+			if got := resourceAnnotations(resource)[asoCredentialAnnotation]; got != config.ARODeploymentCredentialSecret {
+				t.Errorf("%s/%s credential-from = %q, want %q", document["kind"], kind, got, config.ARODeploymentCredentialSecret)
+			}
+		}
+	}
+	for _, kind := range []string{"HcpOpenShiftCluster", "HcpOpenShiftClustersNodePool"} {
+		if !seen[kind] {
+			t.Errorf("fixture lacks embedded %s", kind)
+		}
+	}
+}
