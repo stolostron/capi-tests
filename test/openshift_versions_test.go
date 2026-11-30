@@ -27,7 +27,9 @@ func fakeVersionAZ(t *testing.T) string {
 	log := filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> "$VERSION_CALLS"
+[ -n "$VERSION_STDERR" ] && printf '%s\n' "$VERSION_STDERR" >&2
 case "$1 $2" in
+ "account set") ;;
  "cloud show") printf 'https://management.azure.com/' ;;
  "account show") printf 'active-subscription' ;;
  "rest --method")
@@ -49,6 +51,7 @@ esac
 	t.Setenv("VERSION_PAGE2", versionCatalog)
 	t.Setenv("VERSION_FAILURE", "")
 	t.Setenv("VERSION_SLEEP", "")
+	t.Setenv("VERSION_STDERR", "")
 	return log
 }
 
@@ -113,6 +116,9 @@ func TestOpenShiftVersionPreflightCatalogFailures(t *testing.T) {
 			if tc.failure != "" && strings.Contains(err.Error(), "do-not-expose") {
 				t.Fatalf("raw CLI failure leaked into error: %v", err)
 			}
+			if tc.failure != "" && !strings.Contains(err.Error(), "AuthorizationFailed") {
+				t.Fatalf("CLI failure cause missing from error: %v", err)
+			}
 			if tc.failure != "" && strings.Contains(err.Error(), "not available") {
 				t.Fatalf("query failure misreported as unsupported: %v", err)
 			}
@@ -131,6 +137,31 @@ func TestOpenShiftVersionPreflightPaginationAndSubscription(t *testing.T) {
 	calls, _ := os.ReadFile(log)
 	if !strings.Contains(string(calls), "account show") || !strings.Contains(string(calls), "page=2") {
 		t.Fatalf("missing fallback or second page: %s", calls)
+	}
+}
+
+func TestOpenShiftVersionPreflightIgnoresAZStderrNoise(t *testing.T) {
+	fakeVersionAZ(t)
+	t.Setenv("VERSION_STDERR", "WARNING: a new Azure CLI version is available")
+	if err := ValidateOpenShiftVersionAvailability(context.Background(), t, versionPreflightConfig()); err != nil {
+		t.Fatalf("stderr noise corrupted parsed output: %v", err)
+	}
+}
+
+func TestOpenShiftVersionPreflightRequiresAzureLogin(t *testing.T) {
+	fakeVersionAZ(t)
+	dir := t.TempDir()
+	// az with no session and no SP credentials
+	if err := os.WriteFile(filepath.Join(dir, "az"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, k := range []string{"AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID", "SKIP_AZURE_LOGIN"} {
+		t.Setenv(k, "")
+	}
+	err := ValidateOpenShiftVersionAvailability(context.Background(), t, versionPreflightConfig())
+	if err == nil || !strings.Contains(err.Error(), "authenticated Azure CLI") {
+		t.Fatalf("expected auth error, got %v", err)
 	}
 }
 
@@ -183,7 +214,7 @@ func TestOpenShiftVersionPreflightBlocksGeneration(t *testing.T) {
 	} {
 		t.Setenv(key, value)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInfrastructure_GenerateResources$", "-test.v")
 	output, err := cmd.CombinedOutput()

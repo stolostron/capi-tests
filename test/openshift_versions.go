@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,11 @@ func validateAROVersionAvailability(ctx context.Context, t *testing.T, config *T
 	}
 	if config.Region == "" || config.AROVersionAPIVersion == "" {
 		return fmt.Errorf("ARO version preflight requires REGION and ARO_VERSION_API_VERSION")
+	}
+	// Authenticate before the deadline starts so a service-principal login is not
+	// charged against the catalog timeout. Mirrors the other Azure steps in Phase 04.
+	if err := EnsureAzureCliLogin(t); err != nil {
+		return fmt.Errorf("ARO version preflight needs an authenticated Azure CLI: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -137,17 +143,49 @@ func validateAROVersionAvailability(ctx context.Context, t *testing.T, config *T
 	return nil
 }
 
+var azSecretPair = regexp.MustCompile(`(?i)((?:token|secret|password|key)[a-z_]*\s*[=:]\s*)\S+`)
+
+// summarizeAZStderr returns one redacted, bounded diagnostic line from az stderr:
+// the first ERROR line if present, otherwise the last non-empty line.
+func summarizeAZStderr(stderr string) string {
+	var chosen string
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "ERROR") {
+			chosen = line
+			break
+		}
+		chosen = line
+	}
+	chosen = azSecretPair.ReplaceAllString(chosen, "${1}REDACTED")
+	if r := []rune(chosen); len(r) > 300 {
+		chosen = string(r[:300]) + "..."
+	}
+	return chosen
+}
+
 // Existing RunCommand helpers have no cancellation support. This catalog-only
 // runner shares one deadline across metadata discovery and all response pages.
+// stdout is parsed, so stderr (az warnings, upgrade notices) is kept separate and
+// only surfaced, redacted, in the error.
 func runVersionCatalogAZ(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "az", args...) // #nosec G204 G702 -- fixed executable, separate arguments for read-only catalog discovery
 	cmd.WaitDelay = time.Second
-	output, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
+		if detail := summarizeAZStderr(stderr.String()); detail != "" {
+			return "", fmt.Errorf("Azure CLI command failed: %w: %s", err, detail)
+		}
 		return "", fmt.Errorf("Azure CLI command failed: %w", err)
 	}
-	return strings.TrimSpace(string(output)), nil
+	return strings.TrimSpace(stdout.String()), nil
 }

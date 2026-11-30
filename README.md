@@ -508,6 +508,30 @@ See [INTEGRATION.md](docs/INTEGRATION.md) for detailed integration patterns.
 
 See [CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) for cross-platform compatibility information including supported operating systems, shell compatibility, and platform-specific installation instructions.
 
+## OpenShift Version Availability Preflight
+
+Phase 04 queries the active Azure cloud's regional ARO HCP version catalog before
+running the installer generation script or reusing existing YAMLs. Both
+`OCP_VERSION` and `OCP_VERSION_MP` must match an enabled version in the `stable`
+channel group. A minor selector such as `4.20` matches catalog patches such as
+`4.20.17`; a full patch version must match exactly. Worker and control-plane
+values are checked independently, and their existing defaults are unchanged.
+
+The read-only command uses `az rest` against
+`/subscriptions/{subscriptionId}/providers/Microsoft.RedHatOpenShift/locations/{region}/hcpOpenShiftVersions`,
+with `ARO_VERSION_API_VERSION`. The endpoint and schema are defined by the
+[ARO HCP REST specification](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/redhatopenshift/resource-manager/Microsoft.RedHatOpenShift/hcpopenshiftclusters/preview/2026-09-01-preview/openapi.json).
+It uses `AZURE_SUBSCRIPTION_ID` when set, otherwise the active Azure CLI
+subscription. Catalog query or authentication errors fail the preflight as
+query failures; unsupported-version errors list enabled stable versions for the
+configured region. The classic ARO `az aro get-versions` catalog is not used.
+
+Validation dispatches by infrastructure provider. ARO HCP is implemented; ROSA
+currently logs that catalog validation is not implemented and continues. A future
+ROSA adapter must use its own provider catalog. This preflight does not validate
+version skew, upgrade paths, or availability when Phase 05 is run independently
+of Phase 04.
+
 ## Test Structure
 
 ```
@@ -632,27 +656,3 @@ make fmt           # Format code
 ## License
 
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
-
-### OpenShift version availability preflight
-
-Phase 04 queries the active Azure cloud's regional ARO HCP version catalog before
-running the installer generation script or reusing existing YAMLs. Both
-`OCP_VERSION` and `OCP_VERSION_MP` must match an enabled version in the `stable`
-channel group. A minor selector such as `4.20` matches catalog patches such as
-`4.20.17`; a full patch version must match exactly. Worker and control-plane
-values are checked independently, and their existing defaults are unchanged.
-
-The read-only command uses `az rest` against
-`/subscriptions/{subscriptionId}/providers/Microsoft.RedHatOpenShift/locations/{region}/hcpOpenShiftVersions`,
-with `ARO_VERSION_API_VERSION`. The endpoint and schema are defined by the
-[ARO HCP REST specification](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/redhatopenshift/resource-manager/Microsoft.RedHatOpenShift/hcpopenshiftclusters/preview/2026-09-01-preview/openapi.json).
-It uses `AZURE_SUBSCRIPTION_ID` when set, otherwise the active Azure CLI
-subscription. Catalog query or authentication errors fail the preflight as
-query failures; unsupported-version errors list enabled stable versions for the
-configured region. The classic ARO `az aro get-versions` catalog is not used.
-
-Validation dispatches by infrastructure provider. ARO HCP is implemented; ROSA
-currently logs that catalog validation is not implemented and continues. A future
-ROSA adapter must use its own provider catalog. This preflight does not validate
-version skew, upgrade paths, or availability when Phase 05 is run independently
-of Phase 04.
