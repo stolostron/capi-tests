@@ -33,9 +33,10 @@ func TestMonitorClusterKubeconfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tool := range []string{"kubectl", "clusterctl"} {
-				// POSIX shell builtins keep the isolated PATH free of real clients.
+				// Fake client: records KUBECONFIG ("<unset>" when absent). PATH holds
+				// only these fakes, so no real kubectl/clusterctl can run.
 				script := fmt.Sprintf(`#!/bin/sh
-printf '%%s\n' "$KUBECONFIG" >> "$MONITOR_KUBECONFIG_LOG.%s"
+printf '%%s\n' "${KUBECONFIG-<unset>}" >> "$MONITOR_KUBECONFIG_LOG.%s"
 printf 'monitor-context\n'
 `, tool)
 				if err := os.WriteFile(filepath.Join(binDir, tool), []byte(script), 0700); err != nil {
@@ -43,29 +44,32 @@ printf 'monitor-context\n'
 				}
 			}
 
-			inherited := ""
-			if tt.inherited {
-				inherited = filepath.Join(dir, "inherited.config")
-			}
-			external := ""
-			want := inherited
-			if tt.external {
-				external = filepath.Join(dir, "external.config")
-				want = external
-			}
 			logPath := filepath.Join(dir, "kubeconfig")
-			t.Setenv("PATH", binDir)
-			t.Setenv("ARO_REPO_DIR", dir)
-			t.Setenv("CLUSTERCTL_BIN", "bin/clusterctl")
-			t.Setenv("CLUSTER_MODE", "")
-			t.Setenv("USE_KUBECONFIG", external)
-			t.Setenv("KUBECONFIG", inherited)
-			t.Setenv("CAPI_TEST_CONTEXT_FILE", filepath.Join(dir, "run-context.json"))
-			t.Setenv("MONITOR_KUBECONFIG_LOG", logPath)
+			// Allowlisted environment: ambient variables (INFRA_PROVIDER, USE_KIND,
+			// CS_CLUSTER_NAME, ...) must not change the path the phase takes.
+			env := []string{
+				"PATH=" + binDir,
+				"HOME=" + dir,
+				"TMPDIR=" + dir,
+				"ARO_REPO_DIR=" + dir,
+				"CLUSTERCTL_BIN=bin/clusterctl",
+				"CAPI_TEST_CONTEXT_FILE=" + filepath.Join(dir, "run-context.json"),
+				"MONITOR_KUBECONFIG_LOG=" + logPath,
+			}
+			want := "<unset>"
+			if tt.inherited {
+				want = filepath.Join(dir, "inherited.config")
+				env = append(env, "KUBECONFIG="+want)
+			}
+			if tt.external {
+				want = filepath.Join(dir, "external.config")
+				env = append(env, "USE_KUBECONFIG="+want)
+			}
 
 			// A fresh process isolates NewTestConfig's cached repository path and
 			// executes only this phase, without contacting any real cluster.
 			cmd := exec.Command(executable, "-test.run=^TestDeployment_MonitorCluster$", "-test.v")
+			cmd.Env = env
 			output, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("monitoring phase failed: %v\n%s", err, output)
