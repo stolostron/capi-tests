@@ -113,6 +113,9 @@ Never hardcode values - always use `GetEnvOrDefault()` for new configuration.
 - `GetControllerLogs` / `ParseControllerLogs` / `SummarizeControllerLogs` / `SaveControllerLogs`
 - `GetAllControllerLogSummaries` / `FormatControllerLogSummaries` / `SaveAllControllerLogs`
 
+- `ParseControllerLogSummary` (used by `SummarizeControllerLogs`) counts every fetched
+  error/warning, groups normalized messages and classifies them as potential issue,
+  transient candidate or informational (heuristics only; analyzer gating is unchanged).
 - `AnalyzeSavedControllerLogs` streams saved controller files and reports known/unexpected
   error groups with full counts. `TestVerification_ControllerLogAnalysis` follows log
   collection in phase 06 and is opt-in via `ANALYZE_CONTROLLER_LOGS=true`.

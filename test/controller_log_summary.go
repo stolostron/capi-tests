@@ -145,8 +145,10 @@ func controllerSummaryMessage(line string) (string, string) {
 	if level == "warn" || level == "warning" {
 		return message, "warn"
 	}
-	if level == "error" {
-		return message, level
+	if level == "error" || level == "fatal" || level == "panic" {
+		// Logfmt/text fatal and panic lines are not recognized by
+		// controllerErrorMessage; count them as errors rather than dropping them.
+		return message, "error"
 	}
 	if level == "" && controllerSummaryWarning.MatchString(line) {
 		return message, "warn"
@@ -159,7 +161,7 @@ func controllerSummaryMessage(line string) (string, string) {
 
 func classifyControllerSummary(message string) (string, string) {
 	lower := strings.ToLower(message)
-	for _, problem := range []string{"permission denied", "forbidden", "unauthorized", "certificate has expired", "panic", "fatal"} {
+	for _, problem := range []string{"permission denied", "forbidden", "unauthorized", "certificate has expired", "unknown authority", "certificate is not valid", "certificate is valid for", "panic", "fatal"} {
 		if strings.Contains(lower, problem) {
 			return controllerPotentialIssue, "Inspect controller logs, resource conditions and configuration"
 		}
