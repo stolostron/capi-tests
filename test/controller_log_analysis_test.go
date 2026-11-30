@@ -118,6 +118,20 @@ func TestControllerErrorMessage(t *testing.T) {
 	}
 }
 
+func TestAnalyzeSavedControllerLogs_GroupsVolatileValues(t *testing.T) {
+	dir := t.TempDir()
+	writeControllerLogFixture(t, dir, "capi-20261030_010203.log",
+		"level=error ts=2026-10-30T01:02:03Z msg=\"failed to get machine-1 uid 123e4567-e89b-12d3-a456-426614174000 after 5s\"\n"+
+			"level=error ts=2026-10-30T01:02:09Z msg=\"failed to get machine-22 uid 223e4567-e89b-12d3-a456-426614174999 after 12s\"\n")
+	report, err := AnalyzeSavedControllerLogs(dir, []ControllerDef{{DisplayName: "CAPI"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Groups) != 1 || report.Groups[0].Count != 2 || report.UnexpectedCount != 2 {
+		t.Fatalf("volatile values split groups: %+v", report.Groups)
+	}
+}
+
 func TestAnalyzeSavedControllerLogs_CleanAndKnownOnly(t *testing.T) {
 	for _, line := range []string{
 		"",

@@ -21,7 +21,29 @@ var (
 	controllerKlogPrefix         = regexp.MustCompile(`^[IWEF]\d{4}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\d+\s+[^\]]+\]\s*`)
 	controllerTextPrefix         = regexp.MustCompile(`^(?:\d{4}-\d{2}-\d{2}T\S+\s+)?(?:ERROR|FATAL|PANIC)\s+`)
 	controllerErrorSeverity      = regexp.MustCompile(`(?i)(?:^|\s)(?:ERROR|FATAL|PANIC)(?:\s|:|$)`)
+
+	// Volatile fragments removed from unexpected-error group keys so repeats group together.
+	controllerLogfmtMeta = regexp.MustCompile(`\b(?:ts|time|timestamp|level|severity)=\S+\s*`)
+	controllerVolatile   = []struct {
+		re   *regexp.Regexp
+		with string
+	}{
+		{regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?`), "<time>"},
+		{regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`), "<uuid>"},
+		{regexp.MustCompile(`\d+`), "<n>"},
+	}
 )
+
+// normalizeControllerMessage builds the group key for an unexpected error by masking
+// timestamps, UUIDs and numbers (and logfmt ts/level metadata), so occurrences that
+// differ only in volatile values are counted together.
+func normalizeControllerMessage(message string) string {
+	message = controllerLogfmtMeta.ReplaceAllString(message, "")
+	for _, v := range controllerVolatile {
+		message = v.re.ReplaceAllString(message, v.with)
+	}
+	return strings.TrimSpace(message)
+}
 
 // ControllerErrorGroup counts one known regex or unexpected message across saved files.
 // FirstMatch locates an example without retaining every occurrence in memory.
@@ -186,7 +208,7 @@ func scanControllerLog(path string, rules []*regexp.Regexp, groups map[string]*C
 		}
 		report.ErrorCount++
 		known := false
-		pattern := message
+		pattern := normalizeControllerMessage(message)
 		for _, rule := range rules {
 			if rule.MatchString(line) {
 				known = true

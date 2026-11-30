@@ -293,15 +293,15 @@ underlying event more than once. Empty files contain zero error occurrences; thi
 check validates saved log content, not successful log collection.
 
 Known errors are grouped by the first matching regex. Unexpected errors are
-grouped by message text (JSON uses message and error fields without timestamps
+grouped by message text with timestamps, UUIDs and numbers masked (JSON uses message and error fields without timestamps
 or metadata; plain text strips common timestamp/severity prefixes). Every error
 line is counted, independently of the diagnostic summary's sample limit. Warnings
 are not failures. The default exception is narrowly limited to the Kubernetes
 object-modified conflict message that explicitly requests a retry.
 
 A custom patterns file contains one Go regular expression per line; blank lines
-and lines starting with `#` are ignored. Patterns match the entire original log
-line. The file **replaces** the defaults; an empty file disables all exceptions.
+and lines starting with `#` are ignored. Each pattern is tested against the entire original log
+line as an unanchored substring match; add `^` and `$` to require a full-line match. The file **replaces** the defaults; an empty file disables all exceptions.
 Keep patterns specific to known transient errors, for example:
 
 ```text
