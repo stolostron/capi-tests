@@ -2,6 +2,7 @@ package test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -440,9 +441,14 @@ func TestCheckDependencies_AzureAuthentication(t *testing.T) {
 			return
 		}
 		// Graph requires an authenticated CLI session, so check existence after login.
+		// Only a confirmed absence fails the phase. A working service principal often lacks
+		// Microsoft Graph read permission, so an inconclusive lookup is a warning.
 		if err := ValidateServicePrincipalExists(t, os.Getenv("AZURE_CLIENT_ID")); err != nil {
-			t.Errorf("Service principal existence validation failed: %v", err)
-			return
+			if errors.Is(err, ErrServicePrincipalNotFound) {
+				t.Errorf("Service principal existence validation failed: %v", err)
+				return
+			}
+			t.Logf("WARNING: skipping service principal existence check: %v", err)
 		}
 		t.Log("Azure authentication via service principal is valid")
 

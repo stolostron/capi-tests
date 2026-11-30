@@ -233,10 +233,11 @@ Example: `CLUSTER_DEPLOYMENT_TIMEOUT=90m make _deploy-crs` (sets Go step timeout
    existing session; ensure it targets `AZURE_TENANT_ID`.
 
    A confirmed missing principal stops the phase with replacement instructions.
-   Authentication, directory permission, and network failures also stop the
-   phase, but report that existence could not be verified. Resolve that lookup
-   failure before creating a replacement. Azure CLI authentication without service
-   principal credentials does not perform this lookup.
+   Authentication, directory permission, and network failures only log a warning
+   that existence could not be verified; they do not fail the phase, because a
+   working service principal often lacks Microsoft Graph read permission. Resolve
+   the lookup failure before creating a replacement. Azure CLI authentication
+   without service principal credentials does not perform this lookup.
 
 3. **Run check dependencies tests**:
    ```bash

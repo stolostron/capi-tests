@@ -1,6 +1,7 @@
 package test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,9 @@ exit "$SP_TEST_STATUS"
 			if got := strings.Contains(err.Error(), "az ad sp create-for-rbac"); got != tc.missing {
 				t.Fatalf("recreation advice present = %v, want %v: %v", got, tc.missing, err)
 			}
+			if got := errors.Is(err, ErrServicePrincipalNotFound); got != tc.missing {
+				t.Fatalf("errors.Is(ErrServicePrincipalNotFound) = %v, want %v: %v", got, tc.missing, err)
+			}
 			if !tc.missing && strings.Contains(err.Error(), "does not exist") {
 				t.Fatalf("unconfirmed absence reported: %v", err)
 			}
@@ -59,11 +63,12 @@ exit "$SP_TEST_STATUS"
 // Run the real phase test in a subprocess so expected failures do not fail this test.
 func TestAzureAuthenticationServicePrincipalPreflight(t *testing.T) {
 	cases := []struct {
-		name, clientID, secret, tenant, skipLogin, lookupStatus, wantCalls string
-		wantFailure                                                        bool
+		name, clientID, secret, tenant, skipLogin, lookupStatus, lookupOutput, wantCalls string
+		wantFailure                                                                      bool
 	}{
 		{name: "SP login before lookup", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "0", wantCalls: "login\nad sp show\n"},
-		{name: "lookup failure blocks phase", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "1", wantCalls: "login\nad sp show\n", wantFailure: true},
+		{name: "confirmed missing SP blocks phase", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "3", lookupOutput: "ERROR: (Request_ResourceNotFound) Resource does not exist.", wantCalls: "login\nad sp show\n", wantFailure: true},
+		{name: "inconclusive lookup only warns", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "1", lookupOutput: "ERROR: Authorization_RequestDenied: Insufficient privileges", wantCalls: "login\nad sp show\n"},
 		{name: "existing session avoids login", clientID: "client", secret: "secret", tenant: "tenant", skipLogin: "true", lookupStatus: "0", wantCalls: "account show\nad sp show\n"},
 		{name: "CLI mode avoids lookup", lookupStatus: "1", wantCalls: "account show\n"},
 	}
@@ -75,7 +80,7 @@ func TestAzureAuthenticationServicePrincipalPreflight(t *testing.T) {
 case "$1 $2 $3" in
     "login --service-principal -u") printf 'login\n' >> "$SP_TEST_CALLS" ;;
     "account show ") printf 'account show\n' >> "$SP_TEST_CALLS" ;;
-    "ad sp show") printf 'ad sp show\n' >> "$SP_TEST_CALLS"; exit "$SP_TEST_STATUS" ;;
+    "ad sp show") printf 'ad sp show\n' >> "$SP_TEST_CALLS"; printf '%s\n' "$SP_TEST_OUTPUT"; exit "$SP_TEST_STATUS" ;;
     *) exit 90 ;;
 esac
 `
@@ -85,6 +90,7 @@ esac
 			t.Setenv("PATH", binDir)
 			t.Setenv("SP_TEST_CALLS", calls)
 			t.Setenv("SP_TEST_STATUS", tc.lookupStatus)
+			t.Setenv("SP_TEST_OUTPUT", tc.lookupOutput)
 			t.Setenv("AZURE_CLIENT_ID", tc.clientID)
 			t.Setenv("AZURE_CLIENT_SECRET", tc.secret)
 			t.Setenv("AZURE_TENANT_ID", tc.tenant)
