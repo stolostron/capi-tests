@@ -22,8 +22,9 @@ than re-synced; read the real files upstream instead.
 | Generated job definitions | `ci-operator/jobs/stolostron/capi-tests/` |
 | Secret collection ownership | `core-services/sync-rover-groups/_config.yaml` |
 
-The `capz/arohcp` command scripts are symlinks to their `capz/test` counterparts, so a
-change to the shared script affects both families.
+The `capz/arohcp` command scripts are separate files that currently match their
+`capz/test` counterparts byte for byte. They are not symlinks, so a change to one family
+does not reach the other: apply script fixes to both and diff them before merging.
 
 ## Jobs that run this suite
 
