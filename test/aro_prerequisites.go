@@ -67,7 +67,7 @@ func missingInfrastructureDiagnostic(data string, infraName string) (string, err
 // runAROMissingInfrastructureScenario deliberately omits AROCluster, so CAPZ
 // cannot provision the infrastructure embedded in that object. It never runs as
 // part of normal deployment and requires a fresh, explicitly prepared namespace.
-func runAROMissingInfrastructureScenario(ctx context.Context, config *TestConfig, plan *aroSplitPlan, commands aroSplitCommands, dir string, poll time.Duration) (string, error) {
+func runAROMissingInfrastructureScenario(ctx context.Context, config *TestConfig, plan *aroSplitPlan, commands aroSplitCommands, dir string, poll time.Duration) (diagnostic string, err error) {
 	var documents []map[string]interface{}
 	var infraName, controlPlaneName string
 	for _, document := range plan.Cluster {
@@ -106,6 +106,27 @@ func runAROMissingInfrastructureScenario(ctx context.Context, config *TestConfig
 	if err := commands.apply(ctx, path); err != nil {
 		return "", fmt.Errorf("apply negative scenario: %w", err)
 	}
+	// On any failure remove the CRs: AROControlPlane embeds the HCP resource, so a
+	// CAPZ that reconciles without AROCluster could otherwise leave Azure resources
+	// behind. Use a fresh context because the scenario deadline may have expired.
+	// Successful runs retain the CRs for inspection.
+	defer func() {
+		if err == nil {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, cleanupErr := commands.run(cleanupCtx, "delete", "-f", path, "--ignore-not-found", "--wait=false"); cleanupErr != nil {
+			err = fmt.Errorf("%w (cleanup of negative scenario CRs also failed: %v; delete them manually)", err, cleanupErr)
+		}
+	}()
+	// observeErr reports the scenario deadline instead of the interrupted kubectl error.
+	observeErr := func(what string, cause error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("CAPZ did not report a current missing-AROCluster diagnostic before deadline: %w", ctxErr)
+		}
+		return fmt.Errorf("observe negative scenario %s: %w", what, cause)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", fmt.Errorf("CAPZ did not report a current missing-AROCluster diagnostic before deadline: %w", err)
@@ -114,7 +135,7 @@ func runAROMissingInfrastructureScenario(ctx context.Context, config *TestConfig
 		for _, resource := range []string{"aroclusters.infrastructure.cluster.x-k8s.io", "hcpopenshiftclusters.redhatopenshift.azure.com"} {
 			output, err := commands.run(ctx, "get", resource, "-o", "name")
 			if err != nil {
-				return "", fmt.Errorf("observe negative scenario %s: %w", resource, err)
+				return "", observeErr(resource, err)
 			}
 			if strings.TrimSpace(output) != "" {
 				return "", fmt.Errorf("unexpected %s appeared while infrastructure was deliberately omitted", resource)
@@ -122,14 +143,14 @@ func runAROMissingInfrastructureScenario(ctx context.Context, config *TestConfig
 		}
 		output, err := commands.run(ctx, "get", "arocontrolplanes.controlplane.cluster.x-k8s.io", controlPlaneName, "-o", "json")
 		if err != nil {
-			return "", fmt.Errorf("observe AROControlPlane: %w", err)
+			return "", observeErr("AROControlPlane", err)
 		}
-		diagnostic, err := missingInfrastructureDiagnostic(output, infraName)
+		found, err := missingInfrastructureDiagnostic(output, infraName)
 		if err != nil {
 			return "", err
 		}
-		if diagnostic != "" {
-			return diagnostic, nil
+		if found != "" {
+			return found, nil
 		}
 		timer := time.NewTimer(poll)
 		select {

@@ -1,0 +1,10 @@
+{
+  "cluster_name_prefix": "rcap-1820e",
+  "resource_group_name": "capz-tests-1820e-resgroup",
+  "workload_cluster_name": "capz-tests",
+  "workload_cluster_namespace": "capz-test-20261130-165808",
+  "test_run_id": "1820e",
+  "capi_user": "rcap",
+  "infra_provider": "aro",
+  "deployment_environment": "stage"
+}

@@ -19,8 +19,11 @@ func TestAzurePrerequisites_MissingInfrastructure(t *testing.T) {
 		t.Fatal("missing-infrastructure scenario requires ARO")
 	}
 	timeout, err := time.ParseDuration(config.AROMissingInfrastructureTimeout)
-	if err != nil || timeout < time.Second || timeout > 10*time.Minute {
-		t.Fatal("ARO_MISSING_INFRA_TIMEOUT must be between 1s and 10m")
+	if err != nil {
+		t.Fatalf("ARO_MISSING_INFRA_TIMEOUT is not a valid duration: %v", err)
+	}
+	if err := ValidateTimeout("ARO_MISSING_INFRA_TIMEOUT", timeout, time.Second, 10*time.Minute); err != nil {
+		t.Fatal(err)
 	}
 	outputDir := filepath.Join(config.RepoDir, config.GetOutputDirName())
 	data, err := os.ReadFile(filepath.Join(outputDir, config.ClusterYAML))

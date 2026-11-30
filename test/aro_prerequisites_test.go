@@ -101,7 +101,7 @@ func TestAROMissingInfrastructureScenario(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			applied := false
+			applied, deleted := false, false
 			commands := aroSplitCommands{
 				apply: func(_ context.Context, path string) error {
 					data, err := os.ReadFile(path)
@@ -126,6 +126,10 @@ func TestAROMissingInfrastructureScenario(t *testing.T) {
 				run: func(_ context.Context, args ...string) (string, error) {
 					if tc.apiFailure {
 						return "", errors.New("forbidden")
+					}
+					if len(args) > 0 && args[0] == "delete" {
+						deleted = true
+						return "", nil
 					}
 					if !applied {
 						if tc.occupied {
@@ -158,12 +162,19 @@ func TestAROMissingInfrastructureScenario(t *testing.T) {
 			if (tc.occupied || tc.apiFailure) && applied {
 				t.Fatal("applied resources after failed preflight")
 			}
+			// Failures after apply must remove the CRs; success retains them.
+			if wantDeleted := applied && tc.want != ""; deleted != wantDeleted {
+				t.Fatalf("deleted=%v want %v", deleted, wantDeleted)
+			}
 		})
 	}
 }
 
 func TestAROPrerequisiteReadinessBlocksHCP(t *testing.T) {
+	ready := `{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":2}]}}`
 	for _, payload := range []string{
+		// Only the last item is not Ready: earlier Ready items must not mask it.
+		`{"items":[` + ready + `,` + ready + `,{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":"False","observedGeneration":2}]}}]}`,
 		`{"items":[]}`,
 		`{"items":[{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":"False","observedGeneration":2}]}},{},{}]}`,
 		`{"items":[{"metadata":{"generation":2},"status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}},{},{}]}`,

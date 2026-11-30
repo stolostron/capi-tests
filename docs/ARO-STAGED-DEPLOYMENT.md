@@ -107,8 +107,10 @@ errors and silent reconciliation do not pass. Any AROCluster or HCP appearing
 during observation fails the test. API commands share the bounded deadline.
 
 The scenario writes its reduced bundle under `missing-infrastructure/` in the
-generated output directory and retains the two CRs for inspection. Remove those
-scenario CRs and verify the namespace is empty before starting a normal deployment.
+generated output directory. On success it retains the two CRs for inspection; remove
+them and verify the namespace is empty before starting a normal deployment. On any
+failure after apply it deletes them (best effort, with a fresh 30s deadline) so that
+the embedded HCP cannot be created later; if that cleanup fails the error says so.
 The guard checks initial state; use an isolated namespace with no concurrent deployer.
 
 The local regression suite uses file and command fixtures to verify the harness,
