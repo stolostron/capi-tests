@@ -1,0 +1,10 @@
+{
+  "cluster_name_prefix": "rcap-e6d4c",
+  "resource_group_name": "capz-tests-e6d4c-resgroup",
+  "workload_cluster_name": "capz-tests",
+  "workload_cluster_namespace": "capz-test-20261130-163403",
+  "test_run_id": "e6d4c",
+  "capi_user": "rcap",
+  "infra_provider": "aro",
+  "deployment_environment": "stage"
+}

@@ -108,6 +108,7 @@ func TestOCPLoginAuthentication(t *testing.T) {
 			t.Setenv("FAKE_OCP_RECORD", filepath.Join(dir, "args"))
 			script := `#!/bin/sh
 printf '%s\n' "$@" > "$FAKE_OCP_RECORD"
+[ -z "$OCP_PASSWORD" ] || exit 92
 config=''
 while [ "$#" -gt 0 ]; do
  if [ "$1" = '--kubeconfig' ]; then shift; config="$1"; fi
@@ -180,6 +181,11 @@ printf '%s\n' "$FAKE_OCP_CONTEXT"
 				}
 				if strings.Contains(string(args), "secret-password") {
 					t.Fatal("password exposed in argv")
+				}
+				for _, want := range []string{"login", "--username\nalice", "--server\nhttps://api.example.test:6443", "--kubeconfig", "--insecure-skip-tls-verify=false"} {
+					if !strings.Contains(string(args), want) {
+						t.Errorf("oc argv missing %q:\n%s", want, args)
+					}
 				}
 			}
 			homeBytes, err := os.ReadFile(homeConfig)
@@ -332,5 +338,77 @@ func TestOCPLoginTimeoutPreservesExistingConfig(t *testing.T) {
 	}
 	if len(files) != 1 {
 		t.Fatalf("temporary login files were not removed: %v", files)
+	}
+}
+
+func TestOCPLoginTLSOptions(t *testing.T) {
+	const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+	for _, tc := range []struct{ name, ca, insecure, want string }{
+		{"inline pem", pem, "", "--certificate-authority="},
+		{"inline pem beats insecure", pem, "true", "--certificate-authority="},
+		{"insecure", "", "true", "--insecure-skip-tls-verify=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := isolateOCPConfig(t)
+			t.Setenv("OCP_USERNAME", "alice")
+			t.Setenv("OCP_PASSWORD", "secret-password")
+			t.Setenv("OCP_SERVER", "https://api.example.test")
+			t.Setenv("OCP_CA_BUNDLE", tc.ca)
+			t.Setenv("OCP_INSECURE_TLS", tc.insecure)
+			bin := filepath.Join(dir, "bin")
+			if err := os.Mkdir(bin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			t.Setenv("FAKE_OCP_MODE", "success")
+			t.Setenv("FAKE_OCP_CONTEXT", "ocp-context")
+			t.Setenv("FAKE_OCP_RECORD", filepath.Join(dir, "args"))
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_OCP_RECORD\"\nwhile [ \"$#\" -gt 0 ]; do [ \"$1\" = --kubeconfig ] && { shift; printf cfg > \"$1\"; }; shift; done\nread -r _p\n"
+			for name, body := range map[string]string{"oc": script, "kubectl": "#!/bin/sh\necho ocp-context\n"} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := NewTestConfig()
+			if err := AuthenticateOCP(c); err != nil {
+				t.Fatal(err)
+			}
+			args, _ := os.ReadFile(filepath.Join(dir, "args"))
+			if !strings.Contains(string(args), tc.want) || strings.Contains(string(args), "--insecure-skip-tls-verify=false") {
+				t.Errorf("unexpected argv:\n%s", args)
+			}
+			if tc.ca != "" && !FileExists(filepath.Join(filepath.Dir(c.UseKubeconfig), "ca.crt")) {
+				t.Error("inline CA bundle was not persisted beside the kubeconfig")
+			}
+		})
+	}
+	t.Run("missing CA file", func(t *testing.T) {
+		isolateOCPConfig(t)
+		t.Setenv("OCP_USERNAME", "alice")
+		t.Setenv("OCP_PASSWORD", "secret")
+		t.Setenv("OCP_SERVER", "https://api.example.test")
+		t.Setenv("OCP_CA_BUNDLE", "/nonexistent/ca.pem")
+		NewTestConfig()
+		if configError == nil {
+			t.Fatal("expected configuration error")
+		}
+	})
+}
+
+func TestOCPLoginWithMCEModeSetsMCEFlags(t *testing.T) {
+	isolateOCPConfig(t)
+	t.Setenv("OCP_USERNAME", "alice")
+	t.Setenv("OCP_PASSWORD", "secret")
+	t.Setenv("OCP_SERVER", "https://api.example.test")
+	t.Setenv("CLUSTER_MODE", "mce")
+	t.Setenv("USE_KIND", "true")
+	NewTestConfig()
+	for k, want := range map[string]string{"USE_MCE": "true", "USE_KIND": "false", "DEPLOY_CHARTS": "false"} {
+		if got := os.Getenv(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if os.Getenv("USE_KUBECONFIG") != "" {
+		t.Error("USE_KUBECONFIG must not be exported for OCP login")
 	}
 }

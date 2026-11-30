@@ -272,6 +272,8 @@ to empty). The login timeout is optional:
 | `OCP_PASSWORD` | OpenShift password; inject it from your secret store |
 | `OCP_SERVER` | HTTPS OpenShift API server URL without embedded credentials, for example `https://api.example.com:6443` |
 | `OCP_LOGIN_TIMEOUT` | Positive duration for login/context validation (default: `2m`) |
+| `OCP_CA_BUNDLE` | Optional CA file path or inline PEM for a self-signed API server (inline PEM is stored as `ca.crt` beside the kubeconfig) |
+| `OCP_INSECURE_TLS` | `true` skips API TLS verification (local dev only; `OCP_CA_BUNDLE` wins) |
 
 During dependency checks, the suite runs `oc login` and validates the resulting
 current context before using the existing external-management-cluster path.
@@ -286,7 +288,7 @@ The generated file is `<run-context-file>.ocp/kubeconfig` (see
 Login atomically replaces this file after success and never writes
 `~/.kube/config`. The password is passed through stdin; raw login output is
 suppressed, and `OCP_LOGIN_TIMEOUT` bounds login/context validation (default:
-two minutes). TLS uses the system trust store. Because `oc` splits nonterminal
+two minutes). TLS uses the system trust store unless `OCP_CA_BUNDLE` or `OCP_INSECURE_TLS` is set. Because `oc` splits nonterminal
 password input on whitespace, passwords containing whitespace are rejected;
 supply an explicit `USE_KUBECONFIG` for those accounts. Run dependency checks
 before running individual later phases.

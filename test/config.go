@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -758,9 +759,13 @@ type TestConfig struct {
 	OCPPassword     string
 	OCPServer       string
 	OCPLoginTimeout time.Duration
-	ocpLogin        bool
-	ocpConfigError  error
-	mceLogin        bool
+	// OCPCABundle is a CA file path or inline PEM for the OCP API server (optional).
+	OCPCABundle string
+	// OCPInsecureTLS skips API TLS verification (local dev only); OCPCABundle wins.
+	OCPInsecureTLS bool
+	ocpLogin       bool
+	ocpConfigError error
+	mceLogin       bool
 
 	// UseKind enables Kind deployment mode (USE_KIND=true).
 	// When true, creates a local Kind management cluster with CAPI/CAPZ/ASO controllers.
@@ -831,6 +836,8 @@ func NewTestConfig() *TestConfig {
 	ocpLogin := useKubeconfig == "" && (ocpUsername != "" || ocpPassword != "" || ocpServer != "")
 	var ocpConfigError error
 	ocpLoginTimeout := 2 * time.Minute
+	ocpCABundle := strings.TrimSpace(GetEnvOrDefault("OCP_CA_BUNDLE", ""))
+	ocpInsecureTLS := false
 	if ocpLogin {
 		// Keep a stable path across separate phase processes. The login helper
 		// creates its private directory and atomically publishes the kubeconfig.
@@ -842,6 +849,17 @@ func NewTestConfig() *TestConfig {
 			if err != nil || ocpLoginTimeout <= 0 {
 				ocpConfigError = fmt.Errorf("OCP_LOGIN_TIMEOUT must be a positive duration, for example 2m")
 			}
+		}
+		if ocpConfigError == nil {
+			if raw := strings.TrimSpace(os.Getenv("OCP_INSECURE_TLS")); raw != "" {
+				var err error
+				if ocpInsecureTLS, err = strconv.ParseBool(raw); err != nil {
+					ocpConfigError = fmt.Errorf("OCP_INSECURE_TLS must be a boolean (true/false)")
+				}
+			}
+		}
+		if ocpConfigError == nil && ocpCABundle != "" && !strings.Contains(ocpCABundle, "-----BEGIN") && !FileExists(ocpCABundle) {
+			ocpConfigError = fmt.Errorf("OCP_CA_BUNDLE must be an existing file path or inline PEM content")
 		}
 		if ocpConfigError != nil {
 			errMsg := ocpConfigError.Error()
@@ -856,7 +874,16 @@ func NewTestConfig() *TestConfig {
 	if clusterMode == "kind" && useKubeconfig == "" {
 		// Set USE_KIND for Kind mode (tests depend on this)
 		_ = os.Setenv("USE_KIND", "true") // #nosec G104
-	} else if clusterMode == "mce" && !ocpLogin {
+	} else if clusterMode == "mce" && ocpLogin {
+		// OCP login supplies the kubeconfig, but the MCE flags still apply.
+		// USE_KUBECONFIG is deliberately not exported: it would turn the
+		// credentials into an "explicit" source on the next NewTestConfig call.
+		_ = os.Setenv("USE_KIND", "false") // #nosec G104
+		_ = os.Setenv("USE_MCE", "true")   // #nosec G104
+		if os.Getenv("DEPLOY_CHARTS") == "" {
+			_ = os.Setenv("DEPLOY_CHARTS", "false") // #nosec G104
+		}
+	} else if clusterMode == "mce" {
 		// Step 1: Create temporary kubeconfig file if not already set
 		if useKubeconfig == "" {
 			// Pattern: /tmp/cluster-api-installer-aro.*.kubeconfig
@@ -1047,6 +1074,13 @@ func NewTestConfig() *TestConfig {
 
 	clusterDeployTimeout := parseClusterDeploymentTimeout()
 
+	// An external kubeconfig disables Kind; keep the environment seen by child
+	// scripts consistent with config.UseKind.
+	useKind := os.Getenv("USE_KIND") == "true" && useKubeconfig == ""
+	if useKubeconfig != "" && os.Getenv("USE_KIND") == "true" {
+		_ = os.Setenv("USE_KIND", "false") // #nosec G104
+	}
+
 	return &TestConfig{
 		// Repository defaults
 		RepoURL:    GetEnvOrDefault("ARO_REPO_URL", "https://github.com/stolostron/cluster-api-installer"),
@@ -1085,12 +1119,14 @@ func NewTestConfig() *TestConfig {
 		OCPPassword:     ocpPassword,
 		OCPServer:       ocpServer,
 		OCPLoginTimeout: ocpLoginTimeout,
+		OCPCABundle:     ocpCABundle,
+		OCPInsecureTLS:  ocpInsecureTLS,
 		ocpLogin:        ocpLogin,
 		ocpConfigError:  ocpConfigError,
 		mceLogin:        mceLogin,
 
 		// Kind mode
-		UseKind: os.Getenv("USE_KIND") == "true" && useKubeconfig == "",
+		UseKind: useKind,
 		UseK8S:  useK8S,
 
 		// Paths

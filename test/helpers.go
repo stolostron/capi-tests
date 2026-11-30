@@ -5351,10 +5351,29 @@ func authenticateOCP(ctx context.Context, config *TestConfig) error {
 		return fmt.Errorf("close private OCP kubeconfig: %w", err)
 	}
 
+	args := []string{"login", "--username", config.OCPUsername, "--server", config.OCPServer, "--kubeconfig", path}
+	switch {
+	case config.OCPCABundle != "":
+		caPath := config.OCPCABundle
+		if strings.Contains(caPath, "-----BEGIN") {
+			// oc records the CA path in the kubeconfig, so inline PEM is persisted
+			// beside it and must outlive this call (later phases are separate processes).
+			caPath = filepath.Join(dir, "ca.crt")
+			if err := os.WriteFile(caPath, []byte(config.OCPCABundle+"\n"), 0600); err != nil {
+				return fmt.Errorf("write OCP_CA_BUNDLE content: %w", err)
+			}
+		}
+		args = append(args, "--certificate-authority="+caPath)
+	case config.OCPInsecureTLS:
+		args = append(args, "--insecure-skip-tls-verify=true")
+	default:
+		args = append(args, "--insecure-skip-tls-verify=false")
+	}
+
 	// Pass an explicit path even when KUBECONFIG or HOME points at user config.
 	// Discard all raw output: server errors can contain passwords or tokens.
-	cmd := exec.CommandContext(ctx, "oc", "login", "--username", config.OCPUsername,
-		"--server", config.OCPServer, "--kubeconfig", path, "--insecure-skip-tls-verify=false") // #nosec G204 -- CLI arguments come from test configuration
+	cmd := exec.CommandContext(ctx, "oc", args...) // #nosec G204 -- CLI arguments come from test configuration
+	cmd.Env = envWithout("OCP_PASSWORD")           // the password is only needed on stdin
 	cmd.Stdin = strings.NewReader(config.OCPPassword + "\n")
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("OCP login failed; check oc availability, OCP credentials, server reachability and TLS trust (raw output suppressed)")
@@ -5364,6 +5383,7 @@ func authenticateOCP(ctx context.Context, config *TestConfig) error {
 		return fmt.Errorf("OCP login did not produce a kubeconfig")
 	}
 	cmd = exec.CommandContext(ctx, "kubectl", "config", "current-context", "--kubeconfig", path) // #nosec G204 -- path is a private temporary kubeconfig
+	cmd.Env = envWithout("OCP_PASSWORD")
 	output, err := cmd.Output()
 	if err != nil || strings.TrimSpace(string(output)) == "" {
 		return fmt.Errorf("OCP login produced no valid current-context (raw output suppressed)")
@@ -5378,4 +5398,15 @@ func authenticateOCP(ctx context.Context, config *TestConfig) error {
 	config.kubeContext = ""
 	config.kubeContextOnce = sync.Once{}
 	return nil
+}
+
+// envWithout returns the process environment minus the named variable.
+func envWithout(key string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, key+"=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
