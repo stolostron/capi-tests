@@ -235,3 +235,94 @@ func TestImagePullFailureCategories_BackOffMessage(t *testing.T) {
 		t.Errorf("imagePullFailureCategories(back-off message) = %v, want no categories", got)
 	}
 }
+
+func TestImagePullEventLines(t *testing.T) {
+	ev := func(reason, field, msg string) imagePullEvent {
+		var e imagePullEvent
+		e.Reason, e.Message = reason, msg
+		e.InvolvedObject.Name, e.InvolvedObject.Kind, e.InvolvedObject.FieldPath = "pod-a", "Pod", field
+		return e
+	}
+	const authMsg = "failed to pull: 401 Unauthorized"
+	backOff := `Back-off pulling image "r@sha256:429aaaaaaaaaaaaaaaa"`
+	tests := []struct {
+		name      string
+		statusMsg string
+		events    []imagePullEvent
+		want      []string
+	}{
+		{
+			name:   "unclassified status is not a disagreement",
+			events: []imagePullEvent{ev("Failed", "spec.containers{app}", authMsg)},
+			want: []string{
+				"  Kubelet status category: unclassified image pull error",
+				"  Kubelet event Failed: registry authentication rejected",
+			},
+		},
+		{
+			name:      "conflicting classified categories disagree once",
+			statusMsg: "too many requests",
+			events: []imagePullEvent{
+				ev("Failed", "spec.containers{app}", authMsg),
+				ev("Failed", "spec.containers{app}", authMsg),
+			},
+			want: []string{
+				"  Kubelet status category: registry rate limited the pull",
+				"  Kubelet event Failed: registry authentication rejected",
+				"  Kubelet event Failed: registry authentication rejected",
+				"  Status and event categories disagree; prefer the event",
+			},
+		},
+		{
+			name:      "matching categories do not disagree",
+			statusMsg: authMsg,
+			events:    []imagePullEvent{ev("Failed", "spec.containers{app}", authMsg)},
+			want: []string{
+				"  Kubelet status category: registry authentication rejected",
+				"  Kubelet event Failed: registry authentication rejected",
+			},
+		},
+		{
+			name:      "BackOff is counted, never classified",
+			statusMsg: authMsg,
+			events: []imagePullEvent{
+				ev("BackOff", "spec.containers{app}", backOff),
+				ev("BackOff", "spec.containers{app}", backOff),
+			},
+			want: []string{
+				"  Kubelet status category: registry authentication rejected",
+				"  Kubelet BackOff events: 2 (retry notices, no registry response)",
+			},
+		},
+		{
+			name:      "other container's events are ignored",
+			statusMsg: authMsg,
+			events:    []imagePullEvent{ev("Failed", "spec.containers{sidecar}", "too many requests")},
+			want:      []string{"  Kubelet status category: registry authentication rejected"},
+		},
+		{
+			name:      "pod-level events apply to every container",
+			statusMsg: authMsg,
+			events:    []imagePullEvent{ev("FailedToRetrieveImagePullSecret", "", "x")},
+			want: []string{
+				"  Kubelet status category: registry authentication rejected",
+				"  Kubelet event FailedToRetrieveImagePullSecret: image pull secret could not be retrieved",
+				"  Status and event categories disagree; prefer the event",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(imagePullEventLines("pod-a", "app", tt.statusMsg, tt.events), "\n")
+			if want := strings.Join(tt.want, "\n"); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestImagePullFailureCategories_HTTPSchemeIsNotStatusContext(t *testing.T) {
+	if got := imagePullFailureCategories("pulling from http://registry:401/v2/"); len(got) != 0 {
+		t.Errorf("port 401 after a URL scheme matched %v", got)
+	}
+}

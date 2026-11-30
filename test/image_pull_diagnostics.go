@@ -2,6 +2,7 @@ package test
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -36,8 +37,9 @@ type imagePullEvent struct {
 	Reason         string `json:"reason"`
 	Message        string `json:"message"`
 	InvolvedObject struct {
-		Name string `json:"name"`
-		Kind string `json:"kind"`
+		Name      string `json:"name"`
+		Kind      string `json:"kind"`
+		FieldPath string `json:"fieldPath"`
 	} `json:"involvedObject"`
 }
 
@@ -65,9 +67,9 @@ var (
 	// An HTTP status code only counts as evidence when it carries status
 	// context or its standard reason phrase. A bare three-digit run is not
 	// evidence: it also matches ports, byte counts and image tags.
-	imagePullStatus401Pattern = regexp.MustCompile(`\b401\s+unauthorized\b|\b(?:status|status code|statuscode|http|response|code)\b[^0-9]{0,16}401\b`)
-	imagePullStatus403Pattern = regexp.MustCompile(`\b403\s+forbidden\b|\b(?:status|status code|statuscode|http|response|code)\b[^0-9]{0,16}403\b`)
-	imagePullStatus429Pattern = regexp.MustCompile(`\b429\s+too\s+many\s+requests\b|\b(?:status|status code|statuscode|http|response|code)\b[^0-9]{0,16}429\b`)
+	imagePullStatus401Pattern = regexp.MustCompile(`\b401\s+unauthorized\b|\b(?:status|status code|statuscode|response|code)\b[^0-9]{0,16}401\b`)
+	imagePullStatus403Pattern = regexp.MustCompile(`\b403\s+forbidden\b|\b(?:status|status code|statuscode|response|code)\b[^0-9]{0,16}403\b`)
+	imagePullStatus429Pattern = regexp.MustCompile(`\b429\s+too\s+many\s+requests\b|\b(?:status|status code|statuscode|response|code)\b[^0-9]{0,16}429\b`)
 )
 
 // normalizeImagePullMessage lowercases the message and removes substrings known
@@ -81,8 +83,8 @@ func normalizeImagePullMessage(message string) string {
 	return message
 }
 
-// imagePullFailureCategories returns every category the message matches, most
-// specific first. Returning all of them rather than the first match keeps an
+// imagePullFailureCategories returns every category the message matches, in
+// fixed priority order. Returning all of them rather than the first match keeps an
 // ambiguous message visibly ambiguous instead of presenting one guess as fact.
 func imagePullFailureCategories(message string) []string {
 	message = normalizeImagePullMessage(message)
@@ -218,38 +220,75 @@ func printImagePullFailureDiagnostics(t *testing.T, kubeContext, namespace strin
 					PrintToTTY("  imagePullSecrets reference: %s\n", secret.Name)
 				}
 			}
-			statusCategories := imagePullFailureCategories(status.State.Waiting.Message)
-			PrintToTTY("  Kubelet status category: %s\n",
-				formatImagePullCategories(statusCategories))
-			backOffEvents := 0
-			for _, event := range eventList.Items {
-				if event.InvolvedObject.Kind != "Pod" || event.InvolvedObject.Name != pod.Metadata.Name {
-					continue
-				}
-				if event.Reason == "BackOff" {
-					backOffEvents++
-					continue
-				}
-				if !isDiagnosticImagePullEventReason(event.Reason) {
-					continue
-				}
-				eventCategories := imagePullFailureCategories(event.Reason + " " + event.Message)
-				// Event reasons are a fixed kubelet vocabulary, so naming the
-				// reason is safe and tells the reader which event each category
-				// came from.
-				PrintToTTY("  Kubelet event %s: %s\n",
-					event.Reason, formatImagePullCategories(eventCategories))
-				// The event carries the registry's own response, so it is the
-				// more reliable of the two. When it disagrees with the pod
-				// status, say so rather than printing both as fact.
-				if primaryImagePullCategory(statusCategories) != primaryImagePullCategory(eventCategories) {
-					PrintToTTY("  Status and event categories disagree; prefer the event\n")
-				}
-			}
-			if backOffEvents > 0 {
-				PrintToTTY("  Kubelet BackOff events: %d (retry notices, no registry response)\n",
-					backOffEvents)
+			for _, line := range imagePullEventLines(pod.Metadata.Name, status.Name,
+				status.State.Waiting.Message, eventList.Items) {
+				PrintToTTY("%s\n", line)
 			}
 		}
 	}
+}
+
+// imagePullEventAppliesToContainer reports whether an event concerns the given
+// container. Pod-level events (no fieldPath, e.g. a missing pull secret) apply
+// to every container; container events name theirs as spec.containers{name} or
+// spec.initContainers{name}.
+func imagePullEventAppliesToContainer(fieldPath, container string) bool {
+	return fieldPath == "" || strings.HasSuffix(fieldPath, "{"+container+"}")
+}
+
+// imagePullCategoriesOverlap reports whether the two category lists share any
+// category.
+func imagePullCategoriesOverlap(a, b []string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// imagePullEventLines builds the diagnostic lines for one container: its pod
+// status category, one line per diagnostic event, at most one disagreement
+// notice, and the BackOff count. It returns only fixed category strings and
+// kubelet event reasons, never message text.
+func imagePullEventLines(podName, container, statusMessage string, events []imagePullEvent) []string {
+	statusCategories := imagePullFailureCategories(statusMessage)
+	lines := []string{"  Kubelet status category: " + formatImagePullCategories(statusCategories)}
+
+	backOffEvents := 0
+	disagree := false
+	for _, event := range events {
+		if event.InvolvedObject.Kind != "Pod" || event.InvolvedObject.Name != podName ||
+			!imagePullEventAppliesToContainer(event.InvolvedObject.FieldPath, container) {
+			continue
+		}
+		if event.Reason == "BackOff" {
+			backOffEvents++
+			continue
+		}
+		if !isDiagnosticImagePullEventReason(event.Reason) {
+			continue
+		}
+		eventCategories := imagePullFailureCategories(event.Reason + " " + event.Message)
+		// Event reasons are a fixed kubelet vocabulary, so naming the reason is
+		// safe and tells the reader which event each category came from.
+		lines = append(lines, "  Kubelet event "+event.Reason+": "+formatImagePullCategories(eventCategories))
+		// The event carries the registry's own response, so it is the more
+		// reliable of the two. Only flag a real conflict: both classified and
+		// sharing no category. An unclassified side is missing data, not a
+		// disagreement.
+		if len(statusCategories) > 0 && len(eventCategories) > 0 &&
+			!imagePullCategoriesOverlap(statusCategories, eventCategories) {
+			disagree = true
+		}
+	}
+	if disagree {
+		lines = append(lines, "  Status and event categories disagree; prefer the event")
+	}
+	if backOffEvents > 0 {
+		lines = append(lines, fmt.Sprintf("  Kubelet BackOff events: %d (retry notices, no registry response)", backOffEvents))
+	}
+	return lines
 }
