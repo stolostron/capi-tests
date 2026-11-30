@@ -921,7 +921,16 @@ func TestCheckDependencies_NamingCompliance(t *testing.T) {
 		if prefix == "" {
 			t.Skip("WORKLOAD_CLUSTER_NAMESPACE_PREFIX is not set; using the provider default")
 		}
-		if err := ValidateRFC1123Name(prefix, "WORKLOAD_CLUSTER_NAMESPACE_PREFIX"); err != nil {
+		if os.Getenv("WORKLOAD_CLUSTER_NAMESPACE") != "" {
+			t.Skip("WORKLOAD_CLUSTER_NAMESPACE is set explicitly; the prefix is unused")
+		}
+		err := ValidateRFC1123Name(prefix, "WORKLOAD_CLUSTER_NAMESPACE_PREFIX")
+		// The generated namespace is "<prefix>-YYYYMMDD-HHMMSS"; it must stay a valid label.
+		if suffixLen := len("-20060102-150405"); err == nil && len(prefix)+suffixLen > MaxRFC1123NameLength {
+			err = fmt.Errorf("WORKLOAD_CLUSTER_NAMESPACE_PREFIX '%s' is %d characters long; at most %d are allowed so the generated namespace stays within %d characters",
+				prefix, len(prefix), MaxRFC1123NameLength-suffixLen, MaxRFC1123NameLength)
+		}
+		if err != nil {
 			validationErrors = append(validationErrors, err.Error())
 			t.Error(err)
 		} else {
