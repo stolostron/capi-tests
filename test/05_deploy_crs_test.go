@@ -136,8 +136,8 @@ func TestDeployment_ApplyResources(t *testing.T) {
 		t.Skipf("Output directory does not exist: %s", outputDir)
 	}
 
-	if config.HasProvider("aro") {
-		if err := ValidateGeneratedARONodePools(filepath.Join(outputDir, config.ClusterYAML)); err != nil {
+	if clusterYAMLPath := filepath.Join(outputDir, config.ClusterYAML); config.HasProvider("aro") && FileExists(clusterYAMLPath) {
+		if err := ValidateGeneratedARONodePools(clusterYAMLPath); err != nil {
 			t.Fatalf("ARO node pool validation failed before apply: %v", err)
 		}
 	}
@@ -195,8 +195,8 @@ func TestDeployment_ApplyClusterYAMLs(t *testing.T) {
 		t.Skipf("Output directory does not exist: %s", outputDir)
 	}
 
-	if config.HasProvider("aro") {
-		if err := ValidateGeneratedARONodePools(filepath.Join(outputDir, config.ClusterYAML)); err != nil {
+	if clusterYAMLPath := filepath.Join(outputDir, config.ClusterYAML); config.HasProvider("aro") && FileExists(clusterYAMLPath) {
+		if err := ValidateGeneratedARONodePools(clusterYAMLPath); err != nil {
 			t.Fatalf("ARO node pool validation failed before apply: %v", err)
 		}
 	}

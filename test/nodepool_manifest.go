@@ -85,7 +85,7 @@ func ValidateGeneratedARONodePools(filePath string) error {
 	objects := map[string]bool{}
 	azureNames := map[string]bool{}
 	for _, doc := range docs {
-		if doc.Kind != "AROMachinePool" {
+		if doc.Kind != "AROMachinePool" || !strings.HasPrefix(doc.APIVersion, "infrastructure.cluster.x-k8s.io/") {
 			continue
 		}
 		ns := namespace(doc.Metadata.Namespace)
@@ -96,7 +96,7 @@ func ValidateGeneratedARONodePools(filePath string) error {
 		pools[poolKey] = true
 		found := false
 		for _, resource := range doc.Spec.Resources {
-			if resource.Kind != "HcpOpenShiftClustersNodePool" {
+			if resource.Kind != "HcpOpenShiftClustersNodePool" || !strings.HasPrefix(resource.APIVersion, "redhatopenshift.azure.com/") {
 				continue
 			}
 			found = true
@@ -121,7 +121,7 @@ func ValidateGeneratedARONodePools(filePath string) error {
 				azureName = name
 			}
 			if !generatedARONodePoolAzureName.MatchString(azureName) {
-				return fmt.Errorf("node pool %q effective Azure name %q must be 1-%d characters, start with a letter, end with a letter/digit and contain only letters, digits or hyphens; set NAME_PREFIX (max %d characters for -mp1) and regenerate", name, azureName, MaxNodePoolNameLength, MaxNamePrefixLength)
+				return fmt.Errorf("node pool %q effective Azure name %q must be 1-%d characters, start with a letter, end with a letter/digit and contain only letters, digits or hyphens; fix azureName, or set NAME_PREFIX (max %d characters for -mp1), and regenerate", name, azureName, MaxNodePoolNameLength, MaxNamePrefixLength)
 			}
 			if azureNames[azureName] {
 				return fmt.Errorf("duplicate Azure node pool name %q for owner %q", azureName, clusterName)
@@ -137,7 +137,7 @@ func ValidateGeneratedARONodePools(filePath string) error {
 	}
 	references := 0
 	for _, doc := range docs {
-		if doc.Kind != "MachinePool" {
+		if doc.Kind != "MachinePool" || !strings.HasPrefix(doc.APIVersion, "cluster.x-k8s.io/") {
 			continue
 		}
 		ref := doc.Spec.Template.Spec.InfrastructureRef

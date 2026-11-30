@@ -86,6 +86,7 @@ Never hardcode values - always use `GetEnvOrDefault()` for new configuration.
 - `ValidateAllConfigurations(t, config)` / `FormatValidationResults` - Bulk config validation
 - `ValidateAzureSubscriptionAccess` / `ValidateAzureRegion` - Azure resource validation
 - `ValidateYAMLFile` / `ValidateServicePrincipalCredentials`
+- `ValidateGeneratedARONodePools(path)` - Guard ARO manifests against unscoped/colliding ASO node pool names, owner/namespace/MachinePool ref mismatches and invalid Azure names (`test/nodepool_manifest.go`)
 
 **YAML extraction:**
 - `ExtractClusterNameFromYAML` / `ExtractControlPlaneRefFromYAML` / `ExtractAROControlPlaneNameFromYAML`

@@ -3,6 +3,7 @@ package test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,12 @@ func TestValidateGeneratedARONodePools(t *testing.T) {
 		{"duplicate ASO object", validARONodePoolManifest + "---\n" + strings.Replace(secondPool, "  name: alpha-mp1", "  name: alpha-extra", 1), "duplicate node pool Kubernetes"},
 		{"missing cluster", "kind: AROMachinePool\nmetadata:\n  name: alpha-mp1\n", "Cluster"},
 		{"malformed YAML", "kind: [", "decode"},
+		{"multiple CAPI clusters", validARONodePoolManifest + "---\napiVersion: cluster.x-k8s.io/v1beta2\nkind: Cluster\nmetadata:\n  name: beta\n", "multiple CAPI Cluster"},
+		{"MachinePool for another cluster", strings.Replace(validARONodePoolManifest, "  clusterName: alpha", "  clusterName: beta", 1), "infrastructureRef"},
+		{"no MachinePool", validARONodePoolManifest[:strings.Index(validARONodePoolManifest, "---\napiVersion: cluster.x-k8s.io/v1beta2\nkind: MachinePool")], "no MachinePool"},
+		{"bare cluster prefix name", strings.Replace(validARONodePoolManifest, "        name: alpha-mp1", "        name: alpha-", 1), "cluster-specific"},
+		{"default namespaces are consistent", regexp.MustCompile(`(?m)^\s*namespace: workloads\n`).ReplaceAllString(validARONodePoolManifest, ""), ""},
+		{"node pool from another API group is not accepted", strings.Replace(validARONodePoolManifest, "redhatopenshift.azure.com/v20260901preview", "example.com/v1", 1), "no embedded"},
 	}
 	duplicatePool := strings.ReplaceAll(secondPool, "mp1", "workers")
 	duplicatePool = strings.Replace(duplicatePool, "  name: alpha-workers", "  name: alpha-mp1", 1)

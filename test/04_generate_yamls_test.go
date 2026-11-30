@@ -176,13 +176,13 @@ func TestInfrastructure_GenerateResources(t *testing.T) {
 					t.Logf("Namespace mismatch: existing=%s, expected=%s - will regenerate",
 						existingNamespace, config.WorkloadClusterNamespace)
 					// Fall through to regeneration
+				} else if nodePoolErr := existingARONodePoolError(config, clusterYAMLPath); nodePoolErr != nil {
+					PrintToTTY("\n⚠️  Existing ARO node pool manifest is unsafe to reuse: %v\n", nodePoolErr)
+					PrintToTTY("Will regenerate infrastructure...\n\n")
+					t.Logf("Existing ARO node pool manifest unsafe: %v - will regenerate", nodePoolErr)
+					// Fall through to regeneration
 				} else {
-					if config.HasProvider("aro") {
-						if err := ValidateGeneratedARONodePools(clusterYAMLPath); err != nil {
-							t.Fatalf("Existing ARO node pool manifest is unsafe to reuse: %v", err)
-						}
-					}
-					// Both prefix and namespace match - safe to skip generation
+					// Prefix, namespace and node pool identities are valid - safe to skip generation
 					PrintToTTY("\n=== Infrastructure YAML files already exist ===\n")
 					PrintToTTY("✅ All expected files found in: %s\n", outputDir)
 					PrintToTTY("✅ Prefix matches: %s\n", existingPrefix)
@@ -494,4 +494,13 @@ func TestInfrastructure_VerifyGeneratedYAMLs(t *testing.T) {
 			t.Logf("%s is valid YAML (size: %d bytes)", filename, info.Size())
 		})
 	}
+}
+
+// existingARONodePoolError returns the node pool guard failure for an existing
+// ARO manifest, or nil for non-ARO providers and valid manifests.
+func existingARONodePoolError(config *TestConfig, clusterYAMLPath string) error {
+	if !config.HasProvider("aro") {
+		return nil
+	}
+	return ValidateGeneratedARONodePools(clusterYAMLPath)
 }
