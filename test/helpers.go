@@ -2591,6 +2591,9 @@ func FormatAzureError(info *AzureErrorInfo) string {
 	return result.String()
 }
 
+// helmErrorTailBytes bounds how much of the script output DetectHelmError scans.
+const helmErrorTailBytes = 8192
+
 // HelmErrorInfo describes a provider-independent chart deployment failure.
 type HelmErrorInfo struct {
 	ErrorType   string
@@ -2602,6 +2605,11 @@ type HelmErrorInfo struct {
 // image and CRD failures take precedence over a trailing Helm wait timeout.
 // Unknown output returns nil so the original command error remains authoritative.
 func DetectHelmError(output string) *HelmErrorInfo {
+	// Only inspect the tail: the failure is reported last, and transient errors
+	// earlier in the log (e.g. a recovered ErrImagePull) must not mask it.
+	if len(output) > helmErrorTailBytes {
+		output = output[len(output)-helmErrorTailBytes:]
+	}
 	lowerOutput := strings.ToLower(output)
 	if strings.Contains(lowerOutput, "imagepullbackoff") ||
 		strings.Contains(lowerOutput, "errimagepull") ||
@@ -2618,7 +2626,9 @@ func DetectHelmError(output string) *HelmErrorInfo {
 	}
 	if strings.Contains(lowerOutput, "failed to install crd") ||
 		strings.Contains(lowerOutput, "unable to install crd") ||
-		strings.Contains(lowerOutput, "ensure crds are installed first") {
+		strings.Contains(lowerOutput, "ensure crds are installed first") ||
+		strings.Contains(lowerOutput, "resource mapping not found") ||
+		strings.Contains(lowerOutput, "no matches for kind") {
 		return &HelmErrorInfo{
 			ErrorType: "crd_installation",
 			Message:   "Chart deployment could not install or use required CRDs",
@@ -2638,7 +2648,7 @@ func DetectHelmError(output string) *HelmErrorInfo {
 				"Check network access from the management cluster to image registries and chart repositories",
 				"Inspect pending or unhealthy pods and events: kubectl get pods -A; kubectl get events -A --sort-by=.lastTimestamp",
 				"For a Kind management cluster, check that the container runtime has sufficient CPU, memory and disk resources",
-				"If resources are progressing, increase the Helm timeout used by deploy-charts.sh and retry",
+				fmt.Sprintf("If resources are progressing, increase the Helm timeout via HELM_INSTALL_TIMEOUT (default %s, e.g. HELM_INSTALL_TIMEOUT=20m) and retry", DefaultHelmInstallTimeout),
 			},
 		}
 	}
