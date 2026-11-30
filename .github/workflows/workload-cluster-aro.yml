@@ -202,7 +202,8 @@ jobs:
     needs: check-changes
     if: needs.check-changes.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 360  # CI preflight bounds create + upgrade + delete, with 60m overhead
+    # Regression runs need create + upgrade + delete (preflight-bounded, 60m overhead); other runs keep the 280m cap.
+    timeout-minutes: ${{ (inputs.regression_upgrade_version || vars.ARO_REGRESSION_UPGRADE_VERSION) && 360 || 280 }}
     environment: ${{ inputs.environment || 'aro-stage' }}
     permissions:
       contents: read
