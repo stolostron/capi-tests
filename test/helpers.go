@@ -3663,6 +3663,8 @@ type ControllerLogSummary struct {
 	InfoCount      int                  // Selected informational dependency states
 	Groups         []ControllerLogGroup // Bounded normalized message groups
 	CategoryCounts map[string]int       // Full counts, including groups omitted from samples
+	// PotentialErrorCount is the number of error-level lines classified as potential issues.
+	PotentialErrorCount int
 }
 
 // MaxSampleMessages is the maximum number of error/warning messages to keep in summary.
@@ -3854,21 +3856,30 @@ func FormatControllerLogSummaries(summaries []ControllerLogSummary) string {
 
 	totalErrors := 0
 	totalWarnings := 0
+	totalPotentialErrors := 0
 
 	for _, s := range summaries {
 		totalErrors += s.ErrorCount
 		totalWarnings += s.WarnCount
+		// Summaries built by callers carry no classification: every error counts.
+		potentialErrors := s.ErrorCount
+		informational := s.InfoCount
+		if s.CategoryCounts != nil {
+			potentialErrors = s.PotentialErrorCount
+			informational = s.CategoryCounts[controllerInformational]
+		}
+		totalPotentialErrors += potentialErrors
 
-		// Status indicator
+		// Status indicator: only errors classified as potential issues are fatal-looking
 		icon := "✅"
-		if s.ErrorCount > 0 {
+		if potentialErrors > 0 {
 			icon = "❌"
-		} else if s.WarnCount > 0 {
+		} else if s.ErrorCount > 0 || s.WarnCount > 0 {
 			icon = "⚠️"
 		}
 
 		fmt.Fprintf(&result, "%s %s Controller:\n", icon, s.Name)
-		fmt.Fprintf(&result, "   Errors: %d | Warnings: %d | Informational states: %d\n", s.ErrorCount, s.WarnCount, s.InfoCount)
+		fmt.Fprintf(&result, "   Errors: %d | Warnings: %d | Informational: %d\n", s.ErrorCount, s.WarnCount, informational)
 
 		if s.LogFile != "" {
 			fmt.Fprintf(&result, "   Log file: %s\n", s.LogFile)
@@ -3899,8 +3910,10 @@ func FormatControllerLogSummaries(summaries []ControllerLogSummary) string {
 	result.WriteString("─────────────────────────────\n")
 	fmt.Fprintf(&result, "Total: %d errors, %d warnings across all controllers\n", totalErrors, totalWarnings)
 
-	if totalErrors > 0 {
+	if totalPotentialErrors > 0 {
 		result.WriteString("⚠️  Review controller logs for details on errors.\n")
+	} else if totalErrors > 0 {
+		result.WriteString("ℹ️  Errors found are all transient candidates or informational; verify they clear.\n")
 	} else if totalWarnings > 0 {
 		result.WriteString("ℹ️  Some warnings found but no errors.\n")
 	} else {

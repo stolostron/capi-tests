@@ -108,3 +108,20 @@ func TestControllerSummary_DoesNotWhitelistHeuristics(t *testing.T) {
 		t.Errorf("summary heuristics changed unexpected-error gating: %+v", report)
 	}
 }
+
+func TestControllerSummary_TransientOnlyErrorsAreNotFatalLooking(t *testing.T) {
+	transient := ParseControllerLogSummary("ERROR connection to the workload cluster is down\n")
+	transient.Name = "CAPZ"
+	out := FormatControllerLogSummaries([]ControllerLogSummary{transient})
+	if strings.Contains(out, "❌") || strings.Contains(out, "Review controller logs for details") {
+		t.Errorf("transient-only errors must not look like real failures:\n%s", out)
+	}
+	if !strings.Contains(out, "Errors: 1") || !strings.Contains(out, "transient candidates") {
+		t.Errorf("errors must still be counted and explained:\n%s", out)
+	}
+	real := ParseControllerLogSummary("ERROR connection to the workload cluster is down\nERROR permission denied\n")
+	real.Name = "CAPZ"
+	if out := FormatControllerLogSummaries([]ControllerLogSummary{real}); !strings.Contains(out, "❌") || !strings.Contains(out, "Review controller logs for details") {
+		t.Errorf("potential issue errors must be flagged:\n%s", out)
+	}
+}

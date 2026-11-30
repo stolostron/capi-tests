@@ -58,6 +58,9 @@ func ParseControllerLogSummary(logs string) ControllerLogSummary {
 		}
 		category, explanation := classifyControllerSummary(message)
 		summary.CategoryCounts[category]++
+		if level == "error" && category == controllerPotentialIssue {
+			summary.PotentialErrorCount++
+		}
 		key := category + "\x00" + message
 		if index, ok := groups[key]; ok {
 			summary.Groups[index].Count++
