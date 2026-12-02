@@ -19,14 +19,12 @@ name: Management Cluster (ARO)
 #   - management-cluster-aro.yml (this file): Quick validation, Kind + controllers only
 #   - cluster-aro.yml: Full deployment including ARO HCP workload cluster provisioning
 on:
+  # No `paths:` filter on pull_request: the "Management Cluster (ARO/CAPZ)"
+  # check is required on main, and a workflow skipped by a path filter never
+  # reports it. Relevance is decided by the `changes` job instead, so the
+  # deployment job is skipped (reported as passing) when nothing relevant changed.
   pull_request:
     branches: [main]
-    paths:
-      - 'test/**'
-      - 'Makefile'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/management-cluster-aro.yml'
   push:
     branches: [main]
     paths:
@@ -48,9 +46,50 @@ env:
   QUAY_AUTH: ${{ secrets.QUAY_AUTH }}
 
 jobs:
+  changes:
+    name: Detect relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      relevant: ${{ steps.detect.outputs.relevant }}
+    steps:
+    - name: Detect relevant changes
+      id: detect
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        # Keep in sync with the `push` paths filter above.
+        RELEVANT_REGEX: '^(test/|Makefile$|go\.mod$|go\.sum$|\.github/workflows/management-cluster-aro\.yml$)'
+      run: |
+        if [ "$EVENT_NAME" != "pull_request" ]; then
+          echo "relevant=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        files=$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
+        echo "Changed files:"
+        echo "$files"
+        if echo "$files" | grep -qE "$RELEVANT_REGEX"; then
+          echo "relevant=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "No management-cluster-relevant files changed; deployment will be skipped."
+          echo "relevant=false" >> "$GITHUB_OUTPUT"
+        fi
+
   management-cluster:
     name: Management Cluster (ARO/CAPZ)
-    if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: changes
+    # If detection itself fails, run the full job rather than silently skipping
+    # (a skipped job counts as passing for the required check).
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') &&
+      github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
