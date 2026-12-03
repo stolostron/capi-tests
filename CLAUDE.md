@@ -369,6 +369,7 @@ export AZURE_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
   - Use this variable for configuring tests; `KIND_CLUSTER_NAME` is set internally
 - `WORKLOAD_CLUSTER_NAME` - Workload cluster name (default: `capz-tests` for ARO, `capa-tests` for ROSA). Keep short as cloud providers may have length limits (e.g., Azure node pools max 15 chars including suffixes)
 - `RESOURCEGROUPNAME` - Azure resource group name. If not set, auto-generates a unique name per test run: `${WORKLOAD_CLUSTER_NAME}-${runID}-resgroup` (e.g., `capz-tests-a1b2c-resgroup`). This prevents parallel test runs from interfering with each other's Azure resources. When set explicitly, uses the provided value as-is. On resume, loaded from the deployment state file.
+- `DEPLOYMENT_STATE_FILE` - Optional path of the deployment state file. Absolute paths are used as-is. Relative paths are resolved by Make from the installer directory (`ARO_REPO_DIR`) but by the Go tests from their working directory; the suite writes state from the installer directory (phases 03/04), so both agree there, but prefer an absolute path for anything read from another directory. The parent directory must already exist (Go does not create it). If unset, the file is run-scoped by `RESOURCEGROUPNAME` or `CS_CLUSTER_NAME`, else `.deployment-state.json`.
 - `CS_CLUSTER_NAME` - **C**luster **S**ervice cluster name prefix used for YAML generation and Azure resource naming. If not set, auto-generates a unique value: `${CAPI_USER}-${random5hex}` (e.g., `cate-a1b2c`). This enables parallel test runs against the same Azure subscription without resource name collisions. The Azure resource group name is controlled by `RESOURCEGROUPNAME` (see above). This prefix is also used for the ExternalAuth resource ID (max 15 chars including `-ea` suffix, so CS_CLUSTER_NAME max 12 chars). When resuming a multi-phase test run, the prefix is automatically loaded from the deployment state file.
 - `OCP_VERSION` - OpenShift version (default: `4.20`)
 - `OCP_VERSION_MP` - Full `x.y.z` OpenShift version for MachinePool workers (default: `4.20.17`)
@@ -664,6 +665,7 @@ When creating pull requests, always read and follow `.github/PULL_REQUEST_TEMPLA
 - `README.md` - Repository overview and quick start
 - `test/README.md` - Detailed test suite documentation
 - `docs/INTEGRATION.md` - Integration patterns with cluster-api-installer
+- `docs/CI_CREDENTIALS.md` - Prow CI credentials in Google Secret Manager (storage, delivery, rotation runbook)
 - `docs/DEPENDENCIES.md` - Dependency management, security scanning, and updates
 - `docs/TESTING_GUIDELINES.md` - Go testing best practices and guidelines
 - `docs/CROSS_PLATFORM.md` - Cross-platform compatibility guide (OS support, shell compatibility, installation)
