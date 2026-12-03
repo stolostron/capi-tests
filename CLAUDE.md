@@ -85,7 +85,7 @@ Never hardcode values - always use `GetEnvOrDefault()` for new configuration.
 - `ValidateExternalAuthID` / `ValidateTimeout` / `ValidateDeploymentTimeout` / `ValidateClusterDeploymentTimeout` / `ValidateClusterDeletionTimeout` / `ValidateASOControllerTimeout`
 - `ValidateAllConfigurations(t, config)` / `FormatValidationResults` - Bulk config validation
 - `ValidateAzureSubscriptionAccess` / `ValidateAzureRegion` - Azure resource validation
-- `ValidateYAMLFile` / `ValidateServicePrincipalCredentials`
+- `ValidateYAMLFile` / `ValidateServicePrincipalCredentials` / `ValidateServicePrincipalExists` (wraps `ErrServicePrincipalNotFound` only on confirmed absence)
 
 **YAML extraction:**
 - `ExtractClusterNameFromYAML` / `ExtractControlPlaneRefFromYAML` / `ExtractAROControlPlaneNameFromYAML`
