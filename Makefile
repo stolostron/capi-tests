@@ -89,11 +89,14 @@ TEST_VERBOSITY ?= -v
 # The Go step timeouts below are auto-computed as these values + 15m headroom.
 # NOTE: Only the Nm format is supported (e.g., 60m, 90m). Other Go duration
 # formats like "1h" or "2h30m" will break the shell arithmetic below.
-CLUSTER_DEPLOYMENT_TIMEOUT ?= 120m
+CLUSTER_DEPLOYMENT_TIMEOUT ?= 60m
 CLUSTER_DELETION_TIMEOUT ?= 60m
 
 # Only explicit timeout settings are passed into Go phases below. Make defaults
 # size the outer process deadline; Go loads developer-local polling defaults.
+# Keep these defaults equal to DefaultClusterDeploymentTimeout and
+# DefaultClusterDeletionTimeout in test/config.go (60m), so the outer deadline
+# always matches the in-code polling default when nothing is set explicitly.
 
 # Validate that timeout values are in minutes-only format (Nm)
 $(if $(shell echo '$(CLUSTER_DEPLOYMENT_TIMEOUT)' | grep -qE '^[0-9]+m$$' || echo INVALID),$(if $(filter INVALID,$(shell echo '$(CLUSTER_DEPLOYMENT_TIMEOUT)' | grep -qE '^[0-9]+m$$' || echo INVALID)),$(error CLUSTER_DEPLOYMENT_TIMEOUT must be in minutes format like "60m", got "$(CLUSTER_DEPLOYMENT_TIMEOUT)")))
