@@ -157,6 +157,28 @@ jobs:
         if: always() && steps.classify.outputs.outcome != 'clean'
         run: exit 1
 
+  # Stable, non-matrix check name for branch protection and Tide. The matrix
+  # job names vary by branch ("govulncheck (<branch>)"), so required checks
+  # must point at this aggregate job instead.
+  go-vulnerability-check:
+    needs: [resolve_branches, govulncheck]
+    if: always()
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all govulncheck scans to succeed
+        env:
+          RESOLVE_RESULT: ${{ needs.resolve_branches.result }}
+          SCAN_RESULT: ${{ needs.govulncheck.result }}
+        run: |
+          echo "resolve_branches: $RESOLVE_RESULT"
+          echo "govulncheck: $SCAN_RESULT"
+          if [ "$RESOLVE_RESULT" != "success" ] || [ "$SCAN_RESULT" != "success" ]; then
+            echo "::error::govulncheck did not succeed on all scanned branches"
+            exit 1
+          fi
+
   attest-results:
     needs: [resolve_branches, govulncheck]
     if: always() && !cancelled() && github.event_name != 'pull_request'
