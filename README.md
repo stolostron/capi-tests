@@ -123,6 +123,19 @@ unreadable file, or invalid JSON/name/value stops the process before tests run.
 Set `CAPI_TEST_DEFAULTS_FILE=` to disable loading, for example in CI or when
 running unit tests against built-in defaults.
 
+> **Warning — unit tests:** the file is loaded for *every* `go test ./test`
+> run, not only phase runs. Unit tests assert built-in defaults and share the
+> workspace run-context file, so a local file that sets provider, environment,
+> user, or cluster-name values makes them fail (and can persist those values
+> into `.run-context.json`). Run unit tests with loading disabled:
+>
+> ```bash
+> CAPI_TEST_DEFAULTS_FILE= go test ./test -count=1 -run '<unit test pattern>'
+> ```
+>
+> If a run was already contaminated, delete the workspace `.run-context.json`
+> before re-running.
+
 Immutable run identity still applies: local identity settings seed a new run,
 and conflicting settings on a resumed run fail validation. Changing defaults
 does not silently retarget an existing run.
