@@ -16,8 +16,7 @@ func TestValidateServicePrincipalExists(t *testing.T) {
 		missing                    bool
 	}{
 		{name: "exists", status: "0"},
-		{name: "missing Graph resource", output: "ERROR: (Request_ResourceNotFound) Resource does not exist.", status: "3", want: "does not exist in Azure AD", missing: true},
-		{name: "missing CLI principal", output: "ERROR: Service principal '" + clientID + "' doesn't exist", status: "3", want: "does not exist in Azure AD", missing: true},
+		{name: "missing principal", output: "ERROR: Resource '" + clientID + "' does not exist or one of its queried reference-property objects are not present.", status: "1", want: "does not exist in Azure AD", missing: true},
 		{name: "permission denied", output: "ERROR: Authorization_RequestDenied: Insufficient privileges", status: "1", want: "could not verify"},
 		{name: "unauthenticated", output: "ERROR: Please run 'az login'", status: "1", want: "could not verify"},
 		{name: "network failure", output: "ERROR: Failed to establish a new connection", status: "1", want: "could not verify"},
@@ -67,7 +66,7 @@ func TestAzureAuthenticationServicePrincipalPreflight(t *testing.T) {
 		wantFailure                                                                      bool
 	}{
 		{name: "SP login before lookup", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "0", wantCalls: "login\nad sp show\n"},
-		{name: "confirmed missing SP blocks phase", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "3", lookupOutput: "ERROR: (Request_ResourceNotFound) Resource does not exist.", wantCalls: "login\nad sp show\n", wantFailure: true},
+		{name: "confirmed missing SP blocks phase", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "1", lookupOutput: "ERROR: Resource 'client' does not exist or one of its queried reference-property objects are not present.", wantCalls: "login\nad sp show\n", wantFailure: true},
 		{name: "inconclusive lookup only warns", clientID: "client", secret: "secret", tenant: "tenant", lookupStatus: "1", lookupOutput: "ERROR: Authorization_RequestDenied: Insufficient privileges", wantCalls: "login\nad sp show\n"},
 		{name: "existing session avoids login", clientID: "client", secret: "secret", tenant: "tenant", skipLogin: "true", lookupStatus: "0", wantCalls: "account show\nad sp show\n"},
 		{name: "CLI mode avoids lookup", lookupStatus: "1", wantCalls: "account show\n"},

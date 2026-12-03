@@ -4074,8 +4074,8 @@ func ValidateServicePrincipalExists(t *testing.T, clientID string) error {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(output, "(Request_ResourceNotFound)") ||
-		strings.Contains(output, fmt.Sprintf("Service principal '%s' doesn't exist", clientID)) {
+	// Message printed by `az ad sp show` for an unknown principal (verified against Azure CLI output).
+	if strings.Contains(output, fmt.Sprintf("Resource '%s' does not exist or one of its queried reference-property objects are not present", clientID)) {
 		return fmt.Errorf("service principal %s does not exist in Azure AD in the active tenant: %w: %w\n\n"+
 			"Verify AZURE_CLIENT_ID and AZURE_TENANT_ID and the active Azure CLI tenant. "+
 			"If the service principal was deleted, create a replacement and update the deployment credentials:\n"+
