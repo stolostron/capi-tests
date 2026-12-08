@@ -3520,17 +3520,26 @@ func WriteDeploymentState(config *TestConfig) error {
 	return nil
 }
 
-// TagAzureResourceGroup applies Azure resource tags to the resource group.
+// TagAzureResourceGroup merges ownership tags into the resource group's tags,
+// preserving installer metadata such as createdAt and the ARO HCP sweeper tags.
 // Returns an error if tagging fails, allowing callers to decide severity.
 func TagAzureResourceGroup(t *testing.T, config *TestConfig) error {
 	t.Helper()
 
-	resourceGroup := config.ResourceGroupName
+	if len(config.ResourceTags) == 0 {
+		return nil
+	}
 
+	resourceGroup := config.ResourceGroupName
 	tagPairs := sortedTagPairs(config.ResourceTags, "=")
 
-	args := []string{"group", "update", "--name", resourceGroup, "--tags"}
-	args = append(args, tagPairs...)
+	// "az group update --tags" replaces the whole tag set. Setting individual
+	// tags.<key> paths with --set patches only our keys and keeps the rest.
+	// --force-string keeps values such as "123" or "true" as strings.
+	args := []string{"group", "update", "--name", resourceGroup, "--force-string", "--set"}
+	for _, pair := range tagPairs {
+		args = append(args, "tags."+pair)
+	}
 
 	if _, err := RunCommandQuiet(t, "az", args...); err != nil {
 		return fmt.Errorf("could not tag resource group %s: %w", resourceGroup, err)
