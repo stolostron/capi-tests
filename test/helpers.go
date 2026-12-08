@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -4296,6 +4297,34 @@ func HasServicePrincipalCredentials() bool {
 	return os.Getenv("AZURE_CLIENT_ID") != "" &&
 		os.Getenv("AZURE_CLIENT_SECRET") != "" &&
 		os.Getenv("AZURE_TENANT_ID") != ""
+}
+
+// ErrServicePrincipalNotFound is wrapped by ValidateServicePrincipalExists only when Azure
+// explicitly reports the service principal as missing. Other lookup failures (permissions,
+// authentication, network) do not wrap it, so callers can tell absence from "could not verify".
+var ErrServicePrincipalNotFound = errors.New("service principal not found")
+
+// ValidateServicePrincipalExists verifies a service principal in the active Azure CLI tenant.
+// Authenticate first so fresh CI sessions can query Microsoft Graph. A failed lookup
+// is only reported as absence when Azure explicitly identifies a missing resource.
+func ValidateServicePrincipalExists(t *testing.T, clientID string) error {
+	t.Helper()
+
+	output, err := RunCommandQuiet(t, "az", "ad", "sp", "show", "--id", clientID, "--output", "none")
+	if err == nil {
+		return nil
+	}
+	// Message printed by `az ad sp show` for an unknown principal (verified against Azure CLI output).
+	if strings.Contains(output, fmt.Sprintf("Resource '%s' does not exist or one of its queried reference-property objects are not present", clientID)) {
+		return fmt.Errorf("service principal %s does not exist in Azure AD in the active tenant: %w: %w\n\n"+
+			"Verify AZURE_CLIENT_ID and AZURE_TENANT_ID and the active Azure CLI tenant. "+
+			"If the service principal was deleted, create a replacement and update the deployment credentials:\n"+
+			"  az ad sp create-for-rbac --name <name> --role Contributor --scopes /subscriptions/<subscription-id>", clientID, ErrServicePrincipalNotFound, err)
+	}
+	return fmt.Errorf("could not verify service principal %s exists in Azure AD: %w\n\n"+
+		"Check Azure CLI authentication, Microsoft Graph directory read permissions, and network connectivity. "+
+		"This failure does not confirm that the service principal is missing. "+
+		"Retry: az ad sp show --id <client-id>", clientID, err)
 }
 
 // ValidateServicePrincipalCredentials validates that service principal credentials can authenticate.
