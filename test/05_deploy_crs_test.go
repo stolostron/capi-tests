@@ -945,7 +945,7 @@ func createDiagnosticEventHub(t *testing.T, config *TestConfig, location string)
 		t.Fatalf("creating diagnostic event hub in %s: %v: %s", name, err, output)
 	}
 	rule := []string{"eventhubs", "namespace", "authorization-rule", "create", "--name", "azure-monitor",
-		"--rights", "[Manage,Send,Listen]", "--query", "id", "-o", "tsv"}
+		"--rights", "Manage", "Send", "Listen", "--query", "id", "-o", "tsv"}
 	id, err := RunCommand(t, "az", append(rule, scope...)...)
 	if err != nil || id == "" {
 		t.Fatalf("creating diagnostic namespace authorization rule in %s: %v: %s", name, err, id)
