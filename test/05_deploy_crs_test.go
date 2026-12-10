@@ -3,7 +3,10 @@ package test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -822,6 +825,248 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 
 		time.Sleep(pollInterval)
 	}
+}
+
+// TestDeployment_VerifyHCPDiagnosticSetting exercises customer-managed control-plane logging through ASO.
+func TestDeployment_VerifyHCPDiagnosticSetting(t *testing.T) {
+	config := diagnosticSettingConfig(t)
+	if !diagnosticSettingServed(t, config) {
+		t.Fatalf("%s is required for HCP logging; install the DiagnosticSetting CRD on the management cluster", diagnosticAPIVersion)
+	}
+	owner, resourceID := diagnosticHCP(t, config)
+	if resourceID == "" {
+		t.Fatalf("HcpOpenShiftCluster %q has no ARM resource ID in namespace %s", owner, config.WorkloadClusterNamespace)
+	}
+	categories := diagnosticAzure(t, "categories", "list", "--resource", resourceID,
+		"--query", "(value || @)[?categoryType=='Logs'].name", "-o", "tsv")
+	if missing := missingDiagnosticCategories(strings.Fields(categories)); len(missing) > 0 {
+		t.Fatalf("HCP %s does not advertise these log categories: %s", resourceID, strings.Join(missing, ", "))
+	}
+
+	if err := resolveHCPSubscriptionID(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(strings.ToLower(resourceID), "/subscriptions/"+strings.ToLower(config.AzureSubscriptionID)+"/") {
+		t.Fatalf("HCP %s is outside the diagnostic destinations' subscription %s", resourceID, config.AzureSubscriptionID)
+	}
+	location := diagnosticKubectl(t, config, "get", "hcpopenshiftclusters.redhatopenshift.azure.com", owner, "-o", "jsonpath={.spec.location}")
+	if location == "" {
+		t.Fatalf("HcpOpenShiftCluster %s has no location for diagnostic destinations", owner)
+	}
+	// Phase 07 might never run if provisioning or ASO reconciliation fails.
+	t.Cleanup(func() {
+		if t.Failed() {
+			cleanupHCPDiagnostics(t, config)
+		}
+	})
+	storageID := createDiagnosticStorage(t, config, location)
+	ruleID := createDiagnosticEventHub(t, config, location)
+	applyDiagnosticSetting(t, config, owner, storageID, ruleID)
+	waitForDiagnosticSetting(t, config)
+	output := diagnosticAzure(t, "show", "--name", diagnosticAzureName, "--resource", resourceID, "-o", "json")
+	if err := verifyDiagnosticDestination(output, storageID, ruleID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var diagnosticLogCategories = []string{
+	"kube-apiserver",
+	"kube-audit",
+	"kube-audit-admin",
+	"kube-controller-manager",
+	"kube-scheduler",
+	"cloud-controller-manager",
+	"csi-azuredisk-controller",
+	"csi-azurefile-controller",
+	"csi-snapshot-controller",
+}
+
+func missingDiagnosticCategories(actual []string) []string {
+	var missing []string
+	for _, category := range diagnosticLogCategories {
+		if !slices.Contains(actual, category) {
+			missing = append(missing, category)
+		}
+	}
+	return missing
+}
+
+func diagnosticSettingServed(t *testing.T, config *TestConfig) bool {
+	t.Helper()
+	return diagnosticKubectl(t, config, "get", "crd", diagnosticResource, "--ignore-not-found", "-o",
+		"jsonpath={.spec.versions[?(@.name==\""+diagnosticVersion+"\")].served}") == "true"
+}
+
+func diagnosticTags(config *TestConfig) []string {
+	tags := make(map[string]string)
+	maps.Copy(tags, config.ResourceTags)
+	tags["capi-test-run-id"] = config.ClusterNamePrefix
+	tags[diagnosticNamespaceTag] = config.WorkloadClusterNamespace
+	return sortedTagPairs(tags, "=")
+}
+
+func createDiagnosticStorage(t *testing.T, config *TestConfig, location string) string {
+	t.Helper()
+	name := diagnosticAccountName(config)
+	account := findDiagnosticResource(t, config, "storage", "account", name)
+	if account != nil && account.ProvisioningState == "Succeeded" {
+		return account.ID
+	}
+	args := []string{"storage", "account", "create", "--subscription", config.AzureSubscriptionID,
+		"--resource-group", config.ResourceGroupName, "--name", name, "--location", location,
+		"--kind", "StorageV2", "--sku", "Standard_LRS", "--allow-blob-public-access", "false",
+		"--query", "id", "-o", "tsv", "--only-show-errors", "--tags"}
+	args = append(args, diagnosticTags(config)...)
+	id, err := RunCommand(t, "az", args...)
+	if err != nil || id == "" {
+		t.Fatalf("creating diagnostic storage account %s: %v: %s", name, err, id)
+	}
+	return id
+}
+
+func createDiagnosticEventHub(t *testing.T, config *TestConfig, location string) string {
+	t.Helper()
+	name := diagnosticEventHubNamespace(config)
+	namespace := findDiagnosticResource(t, config, "eventhubs", "namespace", name)
+	if namespace == nil || namespace.ProvisioningState != "Succeeded" {
+		args := []string{"eventhubs", "namespace", "create", "--subscription", config.AzureSubscriptionID,
+			"--resource-group", config.ResourceGroupName, "--name", name, "--location", location,
+			"--sku", "Standard", "--only-show-errors", "-o", "none", "--tags"}
+		if output, err := RunCommand(t, "az", append(args, diagnosticTags(config)...)...); err != nil {
+			t.Fatalf("creating diagnostic Event Hubs namespace %s: %v: %s", name, err, output)
+		}
+	}
+
+	// Both child operations are ARM create-or-update requests, including after a partial deployment.
+	scope := []string{"--subscription", config.AzureSubscriptionID, "--resource-group", config.ResourceGroupName,
+		"--namespace-name", name, "--only-show-errors"}
+	hub := []string{"eventhubs", "eventhub", "create", "--name", diagnosticHubName, "-o", "none"}
+	if output, err := RunCommand(t, "az", append(hub, scope...)...); err != nil {
+		t.Fatalf("creating diagnostic event hub in %s: %v: %s", name, err, output)
+	}
+	rule := []string{"eventhubs", "namespace", "authorization-rule", "create", "--name", "azure-monitor",
+		"--rights", "Manage", "Send", "Listen", "--query", "id", "-o", "tsv"}
+	id, err := RunCommand(t, "az", append(rule, scope...)...)
+	if err != nil || id == "" {
+		t.Fatalf("creating diagnostic namespace authorization rule in %s: %v: %s", name, err, id)
+	}
+	return id
+}
+
+func applyDiagnosticSetting(t *testing.T, config *TestConfig, owner, storageID, ruleID string) {
+	t.Helper()
+	var manifest strings.Builder
+	fmt.Fprintf(&manifest, `apiVersion: %s
+kind: DiagnosticSetting
+metadata:
+  name: %q
+  namespace: %q
+spec:
+  azureName: %q
+  owner:
+    group: redhatopenshift.azure.com
+    kind: HcpOpenShiftCluster
+    name: %q
+  storageAccountReference:
+    armId: %q
+  eventHubName: %q
+  eventHubAuthorizationRuleReference:
+    armId: %q
+  logs:
+`, diagnosticAPIVersion, diagnosticSettingName(config), config.WorkloadClusterNamespace,
+		diagnosticAzureName, owner, storageID, diagnosticHubName, ruleID)
+	for _, category := range diagnosticLogCategories {
+		fmt.Fprintf(&manifest, "    - category: %q\n      enabled: true\n", category)
+	}
+	path := filepath.Join(t.TempDir(), "diagnostic-setting.yaml")
+	if err := os.WriteFile(path, []byte(manifest.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyWithRetryInNamespace(t, config.GetKubeContext(), config.WorkloadClusterNamespace, path, DefaultApplyMaxRetries); err != nil {
+		t.Fatalf("applying ASO DiagnosticSetting: %v", err)
+	}
+}
+
+func waitForDiagnosticSetting(t *testing.T, config *TestConfig) {
+	t.Helper()
+	deadline := time.Now().Add(config.ASOControllerTimeout)
+	for {
+		output := diagnosticKubectl(t, config, "get", diagnosticResource, diagnosticSettingName(config), "--request-timeout=30s", "-o", "json")
+		ready, detail, err := diagnosticReadiness(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			return
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for ASO DiagnosticSetting: %s", detail)
+		}
+		time.Sleep(min(10*time.Second, remaining))
+	}
+}
+
+func diagnosticReadiness(output string) (bool, string, error) {
+	var setting struct {
+		Metadata struct{ Generation int64 }
+		Status   struct {
+			Conditions []struct {
+				K8sCondition
+				ObservedGeneration int64
+				Severity           string
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(output), &setting); err != nil {
+		return false, "", fmt.Errorf("decoding ASO DiagnosticSetting: %w", err)
+	}
+	for _, c := range setting.Status.Conditions {
+		if c.Type != "Ready" {
+			continue
+		}
+		detail := fmt.Sprintf("Ready=%s at generation %d/%d: %s %s", c.Status, c.ObservedGeneration, setting.Metadata.Generation, c.Reason, c.Message)
+		current := setting.Metadata.Generation > 0 && c.ObservedGeneration == setting.Metadata.Generation
+		if current && c.Status == "False" && c.Severity == "Error" {
+			return false, detail, fmt.Errorf("ASO DiagnosticSetting reconciliation failed: %s", detail)
+		}
+		return current && c.Status == "True", detail, nil
+	}
+	return false, "ASO has not reported a Ready condition", nil
+}
+
+func verifyDiagnosticDestination(output, storageID, ruleID string) error {
+	var setting struct {
+		EventHubName                string
+		EventHubAuthorizationRuleID string
+		StorageAccountID            string
+		Logs                        []struct {
+			Category string
+			Enabled  bool
+		}
+	}
+	if err := json.Unmarshal([]byte(output), &setting); err != nil {
+		return fmt.Errorf("decoding Azure diagnostic setting: %w", err)
+	}
+	if !strings.EqualFold(setting.StorageAccountID, storageID) {
+		return fmt.Errorf("Azure diagnostic setting storage account %q, expected %q", setting.StorageAccountID, storageID)
+	}
+	if setting.EventHubName != diagnosticHubName {
+		return fmt.Errorf("Azure diagnostic setting event hub %q, expected %q", setting.EventHubName, diagnosticHubName)
+	}
+	if !strings.EqualFold(setting.EventHubAuthorizationRuleID, ruleID) {
+		return fmt.Errorf("Azure diagnostic setting authorization rule %q, expected %q", setting.EventHubAuthorizationRuleID, ruleID)
+	}
+	var enabled []string
+	for _, log := range setting.Logs {
+		if log.Enabled {
+			enabled = append(enabled, log.Category)
+		}
+	}
+	if missing := missingDiagnosticCategories(enabled); len(missing) > 0 {
+		return fmt.Errorf("missing enabled diagnostic log categories: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // TestDeployment_WaitForExternalAuthReady waits for the ExternalAuthReady condition on the control plane

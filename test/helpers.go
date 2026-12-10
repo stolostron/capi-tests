@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -5560,4 +5561,114 @@ func WaitForMCEController(t *testing.T, kubeContext, namespace, deploymentName s
 
 		time.Sleep(pollInterval)
 	}
+}
+
+const (
+	diagnosticVersion      = "v1api20210501preview"
+	diagnosticAPIVersion   = "insights.azure.com/" + diagnosticVersion
+	diagnosticResource     = "diagnosticsettings.insights.azure.com"
+	diagnosticAzureName    = "capi-tests-control-plane-logs"
+	diagnosticHubName      = "control-plane-logs"
+	diagnosticNamespaceTag = "capi-test-diagnostic-namespace"
+)
+
+// Use the persisted run prefix so cleanup can find the CR even without the generated cluster YAML.
+func diagnosticSettingName(config *TestConfig) string {
+	return diagnosticAzureName + "-" + config.ClusterNamePrefix
+}
+
+func diagnosticSettingConfig(t *testing.T) *TestConfig {
+	t.Helper()
+	config := NewTestConfig()
+	if config.InfraProviderName != "aro" {
+		t.Skip("Control-plane diagnostic settings apply only to ARO HCP")
+	}
+	if configError != nil {
+		t.Fatalf("configuration initialization failed: %s", *configError)
+	}
+	SetupKubeconfig(t, config)
+	return config
+}
+
+func diagnosticKubectl(t *testing.T, config *TestConfig, args ...string) string {
+	t.Helper()
+	scoped := []string{"--context", config.GetKubeContext(), "-n", config.WorkloadClusterNamespace}
+	output, err := RunCommandQuiet(t, "kubectl", append(scoped, args...)...)
+	if err != nil {
+		t.Fatalf("kubectl %s: %v: %s", args[0], err, output)
+	}
+	return filterKubectlWarnings(output)
+}
+
+func diagnosticAzure(t *testing.T, args ...string) string {
+	t.Helper()
+	command := append([]string{"monitor", "diagnostic-settings"}, args...)
+	output, err := RunCommand(t, "az", append(command, "--only-show-errors")...)
+	if err != nil {
+		t.Fatalf("reading Azure Monitor diagnostic settings: %v: %s", err, output)
+	}
+	return output
+}
+
+// Resolve the ASO object's Kubernetes name from the CAPI resource, and its Azure ID from ASO status.
+// During cleanup either resource can already be gone.
+func diagnosticHCP(t *testing.T, config *TestConfig) (string, string) {
+	t.Helper()
+	owner := diagnosticKubectl(t, config, "get", "arocontrolplanes.controlplane.cluster.x-k8s.io",
+		config.GetProvisionedControlPlaneName(), "--ignore-not-found", "-o",
+		`jsonpath={.spec.resources[?(@.kind=="HcpOpenShiftCluster")].metadata.name}`)
+	if owner == "" {
+		return "", ""
+	}
+	id := diagnosticKubectl(t, config, "get", "hcpopenshiftclusters.redhatopenshift.azure.com", owner,
+		"--ignore-not-found", "-o", "jsonpath={.status.id}")
+	return owner, id
+}
+
+// Use the persisted run identity for globally unique storage and Event Hubs names.
+func diagnosticNameSuffix(config *TestConfig) string {
+	identity := strings.Join([]string{
+		strings.ToLower(config.AzureSubscriptionID), strings.ToLower(config.ResourceGroupName),
+		config.ClusterNamePrefix, config.WorkloadClusterNamespace,
+	}, "/")
+	digest := sha256.Sum256([]byte(identity))
+	return fmt.Sprintf("%x", digest[:8])
+}
+
+func diagnosticAccountName(config *TestConfig) string {
+	return "capidiag" + diagnosticNameSuffix(config)
+}
+
+func diagnosticEventHubNamespace(config *TestConfig) string {
+	return "capi-eh-" + diagnosticNameSuffix(config)
+}
+
+type diagnosticResourceInfo struct {
+	ID                string
+	ProvisioningState string
+	Tags              map[string]string
+}
+
+// Both destination resources carry the run tags so retries can safely reuse or delete them.
+func findDiagnosticResource(t *testing.T, config *TestConfig, service, kind, name string) *diagnosticResourceInfo {
+	t.Helper()
+	output, err := RunCommand(t, "az", service, kind, "list", "--subscription", config.AzureSubscriptionID,
+		"--resource-group", config.ResourceGroupName, "--query", "[?name=='"+name+"'].{id:id,tags:tags,provisioningState:provisioningState}",
+		"--only-show-errors", "-o", "json")
+	if err != nil {
+		t.Fatalf("looking up diagnostic %s %s %s: %v: %s", service, kind, name, err, output)
+	}
+	var resources []diagnosticResourceInfo
+	if err := json.Unmarshal([]byte(output), &resources); err != nil {
+		t.Fatalf("decoding %s %s lookup: %v", service, kind, err)
+	}
+	if len(resources) == 0 {
+		return nil
+	}
+	resource := &resources[0]
+	if resource.ID == "" || resource.Tags[diagnosticNamespaceTag] != config.WorkloadClusterNamespace ||
+		resource.Tags["capi-test-run-id"] != config.ClusterNamePrefix {
+		t.Fatalf("%s %s %s lacks the expected ownership tags for run %s in namespace %s", service, kind, name, config.ClusterNamePrefix, config.WorkloadClusterNamespace)
+	}
+	return resource
 }
