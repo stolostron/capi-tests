@@ -4,6 +4,7 @@ name: Full Cluster Deployment (ARO)(main)
 # This workflow deploys a Kind management cluster and provisions an ARO HCP workload cluster.
 #
 # Triggers:
+#   - Relevant pull requests to main from non-bot, same-repository branches
 #   - Nightly at 2:00 AM UTC (skipped if no code changes since last successful run)
 #   - Manual dispatch
 #   - Reusable workflow call (used by branch-specific caller workflows)
@@ -18,6 +19,15 @@ name: Full Cluster Deployment (ARO)(main)
 #   - management-cluster-aro.yml: Quick validation, Kind + controllers only (no workload cluster)
 #   - cluster-aro.yml (this file): Full deployment including workload cluster provisioning
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'test/**'
+      - 'scripts/**'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/workload-cluster-aro.yml'
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:
@@ -125,6 +135,13 @@ on:
 permissions:
   contents: read
 
+# Let active runs finish cleanup before starting another run for the same PR.
+# Non-PR runs get a unique group so they are never queued behind, or replaced by,
+# another run (a pending run in a shared group is cancelled by a newer one).
+concurrency:
+  group: aro-workload-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
 env:
   INFRA_PROVIDER: aro
   ARO_REPO_DIR: /tmp/cluster-api-installer-aro
@@ -180,7 +197,12 @@ jobs:
   management-cluster:
     name: Full Cluster (${{ inputs.cluster_mode || 'kind' }} → ARO)(${{ inputs.aro_repo_branch || 'main' }})
     needs: check-changes
-    if: needs.check-changes.outputs.has_changes == 'true'
+    if: >-
+      needs.check-changes.outputs.has_changes == 'true' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.type != 'Bot' &&
+        github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 280  # Maximum selectable phase timeouts (120m each) + Go-step headroom and overhead
     environment: ${{ inputs.environment || 'aro-stage' }}
@@ -542,7 +564,7 @@ jobs:
   report-failure:
     name: Report failure (ARO)
     needs: management-cluster
-    if: always() && needs.management-cluster.result == 'failure' && needs.management-cluster.outputs.configured == 'true' && needs.management-cluster.outputs.phase3_outcome == 'failure'
+    if: always() && github.event_name != 'pull_request' && needs.management-cluster.result == 'failure' && needs.management-cluster.outputs.configured == 'true' && needs.management-cluster.outputs.phase3_outcome == 'failure'
     runs-on: ubuntu-latest
     permissions:
       contents: read

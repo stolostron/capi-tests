@@ -573,6 +573,19 @@ workload-cluster deployment and deletion timeouts from `60`, `90`, or `120`
 minutes. The defaults are `60` minutes for both operations; scheduled runs use
 those defaults.
 
+The ARO full-cluster workflow also runs automatically on PRs to `main` that
+change `test/`, `scripts/`, `Makefile`, Go dependencies, or the workflow itself.
+It uses the existing `aro-stage` environment and runs `make test-all` against
+GitHub's PR merge commit. Fork and bot PRs are skipped because the run requires
+cloud credentials. Documentation-only PRs do not trigger this workflow.
+Runs for the same PR queue without cancelling active deployments, allowing
+the existing cleanup steps to finish. Results and artifacts appear in the PR's
+Actions check; use **Re-run jobs** to retry. PR failures do not create automated
+GitHub issues. Keep this check optional while path filters and fork/bot skips apply.
+
+**Note:** PR runs execute branch code with the `aro-stage` credentials, so only
+users with push access to this repository can trigger them.
+
 **Security Scanning:**
 - **govulncheck** - Go vulnerability scanning
 - **gosec** - Go security analysis
