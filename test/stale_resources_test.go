@@ -48,6 +48,7 @@ case "$1 $2" in
   "monitor activity-log")
     if [[ "${AZ_ACTIVITY_ERROR:-}" != "" ]]; then echo "$AZ_ACTIVITY_ERROR" >&2; exit 1; fi
     if [[ "$*" == *"-o json"* ]]; then
+      if [[ "${AZ_ACTIVITY_JSON:-}" != "" ]]; then echo "$AZ_ACTIVITY_JSON"; exit 0; fi
       jq '.createdAt | if . == "" then null else . end' "$AZ_FIXTURE"
     else jq -r '.createdAt // empty' "$AZ_FIXTURE"; fi ;;
   "ad app"|"ad sp") echo "${AZ_AD_JSON:-[]}" ;;
@@ -224,6 +225,11 @@ func TestStaleResourceDetection(t *testing.T) {
 		{name: "convention stale", state: "Succeeded", created: old, code: 1, stale: 1},
 		{name: "convention recent", state: "Succeeded", created: recent},
 		{name: "unknown empty group", state: "Succeeded", category: "unknown_age_resource_groups"},
+		{name: "empty activity log, empty group", state: "Succeeded", env: map[string]string{"AZ_ACTIVITY_JSON": "[]"}, category: "unknown_age_resource_groups"},
+		{name: "empty activity log, nonempty group", state: "Succeeded", env: map[string]string{
+			"AZ_ACTIVITY_JSON":  "[]",
+			"AZ_RESOURCES_JSON": `[{"name":"vnet","createdTime":null}]`,
+		}, category: "unknown_age_resource_groups"},
 		{name: "unknown nonempty group", state: "Succeeded", env: map[string]string{"AZ_RESOURCES_JSON": `[{"name":"vnet","createdTime":null}]`}, category: "unknown_age_resource_groups"},
 		{name: "invalid ownership timestamp", tagged: true, state: "Succeeded", created: "not-a-date", category: "unknown_age_resource_groups"},
 		{name: "deleting", tagged: true, state: "Deleting", created: old, category: "deleting_resource_groups"},
