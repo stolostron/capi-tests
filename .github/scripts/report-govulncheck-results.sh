@@ -3,6 +3,10 @@ set -euo pipefail
 shopt -s nullglob
 
 expected_json="${EXPECTED_BRANCHES:?EXPECTED_BRANCHES is required}"
+if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' <<<"$expected_json" >/dev/null; then
+  echo "::error::Expected govulncheck branches must be a non-empty array of branch names."
+  exit 1
+fi
 repo="${GH_REPO:?GH_REPO is required}"
 server_url="${SERVER_URL:?SERVER_URL is required}"
 run_id="${RUN_ID:?RUN_ID is required}"
@@ -36,33 +40,18 @@ ensure_label() {
   fi
 }
 
-bundle_files=()
+result_files=()
 if [[ -d govuln-artifacts ]]; then
-  mapfile -d '' -t bundle_files < <(find govuln-artifacts -type f -name govulncheck-results.tar.gz -print0)
+  # A single artifact may be extracted directly into the destination, while
+  # multiple artifacts are placed in separate subdirectories.
+  mapfile -d '' -t result_files < <(find govuln-artifacts -maxdepth 2 -type f -name scan-result.json -print0)
 fi
 
-for bundle in "${bundle_files[@]}"; do
+for result_file in "${result_files[@]}"; do
   processed=$((processed + 1))
-  results_dir="${bundle%/govulncheck-results.tar.gz}"
-  if [[ ! -s "$bundle" ]]; then
-    fail "Attested govulncheck bundle is empty: $bundle."
-    continue
-  fi
-  if ! gh attestation verify "$bundle" --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/security-govulncheck.yml"; then
-    fail "Attestation verification failed for $bundle."
-    continue
-  fi
-
-  payload_dir="$results_dir/payload"
-  mkdir -p "$payload_dir"
-  if ! tar -xzf "$bundle" -C "$payload_dir"; then
-    fail "Could not extract attested results from $bundle."
-    continue
-  fi
-  result_file="$payload_dir/scan-result.json"
+  results_dir="${result_file%/scan-result.json}"
   if [[ ! -s "$result_file" ]]; then
-    fail "Scan result is missing from $bundle."
+    fail "govulncheck result is empty: $result_file."
     continue
   fi
   if ! jq -e 'type == "object" and (.branch | type == "string" and length > 0) and (.outcome | type == "string") and (.reachable | type == "string" and test("^[0-9]+$"))' "$result_file" >/dev/null; then
@@ -83,6 +72,12 @@ for bundle in "${bundle_files[@]}"; do
   fi
   if [[ -n "${seen[$branch]+present}" ]]; then
     fail "Duplicate govulncheck result for branch '$branch'."
+    continue
+  fi
+  # A failed setup may produce an error result without scanner output. Clean
+  # and vulnerable results must include the output supporting that finding.
+  if [[ "$outcome" != error && ! -s "$results_dir/govulncheck-output.txt" ]]; then
+    fail "govulncheck output is missing or empty for branch '$branch'."
     continue
   fi
   seen["$branch"]=1
@@ -132,7 +127,7 @@ for bundle in "${bundle_files[@]}"; do
     echo "<summary><b>govulncheck output</b></summary>"
     echo
     echo '```'
-    head -200 "$payload_dir/govulncheck-output.txt" 2>/dev/null || echo "No scan output was captured."
+    head -200 "$results_dir/govulncheck-output.txt" 2>/dev/null || echo "No scan output was captured."
     echo '```'
     echo
     echo "</details>"
@@ -155,7 +150,7 @@ done
 
 for branch in "${expected_branches[@]}"; do
   if [[ -z "${seen[$branch]+present}" ]]; then
-    fail "No attested govulncheck result was found for expected branch '$branch'."
+    fail "No valid govulncheck result was found for expected branch '$branch'."
   fi
 done
 

@@ -152,7 +152,7 @@ All workflows now specify explicit permissions at the workflow level:
 | Test Setup | `contents: read, issues: write` | For auto issue creation |
 | Kind Cluster | `contents: read, issues: write` | For auto issue creation |
 | Full Test Suite | `contents: read, issues: write` | For auto issue creation |
-| Security workflows | `contents: read`; job-scoped `security-events`, `attestations`, or `issues` permissions | Scan, attestation, and issue-reporting jobs receive separate permissions |
+| Security workflows | `contents: read`; job-scoped `security-events` or `issues` permissions | Scan and issue-reporting jobs receive separate permissions; internal govulncheck reporting uses artifacts from the same workflow run |
 | Auto-assign Issue | `issues: write` | For assignment |
 | Auto-assign PR | `pull-requests: write, issues: write` | For assignment |
 | Auto-delete Branch | `contents: write` | For branch deletion |
