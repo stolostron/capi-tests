@@ -43,11 +43,13 @@ func TestGovulncheckReporting(t *testing.T) {
 	const vulnerable = `{"branch":"main","outcome":"vulnerable","reachable":"2"}`
 	const scanError = `{"branch":"main","outcome":"error","reachable":"0"}`
 	for _, tt := range []struct {
-		name, expected, wantOutput, wantCalls string
-		results                               []string
-		missingOutput, failReport, wantFail   bool
+		name, expected, wantOutput, wantCalls     string
+		results                                   []string
+		missingOutput, failReport, wantFail, flat bool
 	}{
 		{name: "clean without attestation", results: []string{clean}},
+		{name: "flat clean artifact", results: []string{clean}, flat: true},
+		{name: "flat vulnerable artifact", results: []string{vulnerable}, flat: true, wantCalls: "2 reachable vulnerabilities on main"},
 		{name: "multiple branches", expected: `["main","release"]`, results: []string{clean, `{"branch":"release","outcome":"clean","reachable":"0"}`}},
 		{name: "reachable vulnerabilities", results: []string{vulnerable}, wantCalls: "2 reachable vulnerabilities on main"},
 		{name: "incomplete scan", results: []string{scanError}, wantCalls: "scan failed on main"},
@@ -79,6 +81,9 @@ func TestGovulncheckReporting(t *testing.T) {
 			write(calls, "", 0600)
 			for i, result := range tt.results {
 				artifact := filepath.Join(dir, "govuln-artifacts", fmt.Sprintf("govulncheck-results-%d", i))
+				if tt.flat {
+					artifact = filepath.Join(dir, "govuln-artifacts")
+				}
 				if err := os.MkdirAll(artifact, 0700); err != nil {
 					t.Fatal(err)
 				}

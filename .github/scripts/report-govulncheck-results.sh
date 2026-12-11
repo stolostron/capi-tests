@@ -42,7 +42,9 @@ ensure_label() {
 
 result_files=()
 if [[ -d govuln-artifacts ]]; then
-  mapfile -d '' -t result_files < <(find govuln-artifacts -mindepth 2 -maxdepth 2 -type f -name scan-result.json -print0)
+  # A single artifact may be extracted directly into the destination, while
+  # multiple artifacts are placed in separate subdirectories.
+  mapfile -d '' -t result_files < <(find govuln-artifacts -maxdepth 2 -type f -name scan-result.json -print0)
 fi
 
 for result_file in "${result_files[@]}"; do
