@@ -50,7 +50,9 @@ case "$1 $2" in
     if [[ "$*" == *"-o json"* ]]; then
       jq '.createdAt | if . == "" then null else . end' "$AZ_FIXTURE"
     else jq -r '.createdAt // empty' "$AZ_FIXTURE"; fi ;;
-  "ad app"|"ad sp") echo "${AZ_AD_JSON:-[]}" ;;
+  "ad app"|"ad sp")
+    if [[ "${AZ_AD_ERROR:-}" != "" ]]; then echo "$AZ_AD_ERROR" >&2; exit 1; fi
+    echo "${AZ_AD_JSON:-[]}" ;;
   "tag update") exit 0 ;;
   *) echo "Unexpected Azure operation: $*" >&2; exit 99 ;;
 esac
@@ -217,7 +219,7 @@ func TestStaleResourceDetection(t *testing.T) {
 		name, state, created, category string
 		tagged                         bool
 		env                            map[string]string
-		code, stale                    int
+		code, stale, skipped           int
 	}{
 		{name: "confirmed stale", tagged: true, state: "Succeeded", created: old, code: 1, stale: 1},
 		{name: "recent", tagged: true, state: "Succeeded", created: recent},
@@ -241,6 +243,8 @@ func TestStaleResourceDetection(t *testing.T) {
 		{name: "invalid resources response", state: "Succeeded", env: map[string]string{"AZ_RESOURCES_JSON": "{}"}, code: 2},
 		{name: "invalid discovery member", env: map[string]string{"AZ_GROUPS_JSON": `[{"name":null}]`}, code: 2},
 		{name: "invalid resource member", state: "Succeeded", env: map[string]string{"AZ_RESOURCES_JSON": `["not-an-object"]`}, code: 2},
+		{name: "directory permission denied is skipped", tagged: true, state: "Succeeded", created: recent, env: map[string]string{"AZ_AD_ERROR": "ERROR: Insufficient privileges to complete the operation."}, skipped: 2},
+		{name: "other directory error is incomplete", tagged: true, state: "Succeeded", created: recent, env: map[string]string{"AZ_AD_ERROR": "ERROR: Request timed out"}, code: 2},
 		{name: "invalid directory response", tagged: true, state: "Succeeded", created: recent, env: map[string]string{"AZ_AD_JSON": "null"}, code: 2},
 		{name: "invalid directory member", tagged: true, state: "Succeeded", created: recent, env: map[string]string{"AZ_AD_JSON": `[{"appId":"app","displayName":"app","tags":null}]`}, code: 2},
 	}
@@ -287,6 +291,10 @@ func TestStaleResourceDetection(t *testing.T) {
 					}
 					if tt.code == 2 && len(report.Errors) == 0 {
 						t.Errorf("missing lookup error: %s", output)
+					}
+					var skipped []json.RawMessage
+					if err := json.Unmarshal(report.Azure["skipped_directory_checks"], &skipped); err != nil || len(skipped) != tt.skipped {
+						t.Errorf("skipped_directory_checks: got %d, want %d: %s", len(skipped), tt.skipped, output)
 					}
 					if tt.category != "" {
 						var groups []struct{ Name string }

@@ -28,10 +28,16 @@ Groups are classified separately:
   `Deleting`. These are informational because cleanup is already underway.
 - `azure.disappeared_resource_groups`: groups for which direct revalidation
   returned `ResourceGroupNotFound` after discovery. These are informational.
+- `azure.skipped_directory_checks`: Azure AD application / service principal
+  listings that failed with `Insufficient privileges` (the CI identity lacks
+  Microsoft Graph directory read access). These checks are skipped, reported
+  here and in the summary, and do not make the scan incomplete. Stale AD
+  applications and service principals are **not detected** while this is
+  non-empty; grant the identity directory read access to restore coverage.
 
 Exit status is **0** when no confirmed stale resources are found, **1** when
 confirmed stale resources are found, and **2** when the scan is incomplete.
-Unknown-age, deleting, and disappeared groups do not fail the check. Authentication,
+Unknown-age, deleting, and disappeared groups do not fail the check. Other authentication,
 authorization, throttling, transport, and malformed-response errors are preserved
 in `errors`, set `scan_complete` to `false`, and take precedence over exit status 1.
 An unsuccessful lookup is never treated as a successfully queried empty group.
