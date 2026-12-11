@@ -100,6 +100,7 @@ STALE_FOUND=false
 OBSERVED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SUBSCRIPTION_ID="${AZURE_SUBSCRIPTION_ID:-}"
 SCAN_ERRORS_JSON="[]"
+SKIPPED_DIRECTORY_JSON="[]"
 AZURE_UNKNOWN_RGS_JSON="[]"
 AZURE_DELETING_RGS_JSON="[]"
 AZURE_DISAPPEARED_RGS_JSON="[]"
@@ -125,6 +126,25 @@ record_scan_error() {
     SCAN_ERRORS_JSON=$(jq --arg context "$1" --arg message "$2" \
         '. + [{context: $context, message: $message}]' <<<"$SCAN_ERRORS_JSON")
     print_error "$1: $2"
+}
+
+# The CI identity may lack Microsoft Graph directory read access. That is a
+# known coverage gap, not a failed scan: record it as skipped (visible in the
+# report and summary) instead of an incomplete scan. Any other directory error
+# still goes through record_scan_error.
+directory_permission_denied() {
+    [[ "$1" == *"Insufficient privileges"* ]]
+}
+
+record_directory_error() {
+    local context="$1" message="$2"
+    if directory_permission_denied "$message"; then
+        SKIPPED_DIRECTORY_JSON=$(jq --arg context "$context" --arg message "$message" \
+            '. + [{context: $context, message: $message}]' <<<"$SKIPPED_DIRECTORY_JSON")
+        print_warning "$context skipped: $message"
+    else
+        record_scan_error "$context" "$message"
+    fi
 }
 
 # Only this specific Azure error confirms absence. An authorization, token,
@@ -300,7 +320,7 @@ check_azure_ad_apps() {
     if azure_query ad app list --all --query "[?tags[?starts_with(@, 'capi-test-created-at:')]].{appId: appId, displayName: displayName, tags: tags}" -o json; then
         apps_json="$QUERY_OUTPUT"
     else
-        record_scan_error "List Azure AD Applications" "$QUERY_ERROR"
+        record_directory_error "List Azure AD Applications" "$QUERY_ERROR"
         return 0
     fi
     if ! valid_directory_json "$apps_json"; then
@@ -363,7 +383,7 @@ check_azure_service_principals() {
     if azure_query ad sp list --all --query "[?tags[?starts_with(@, 'capi-test-created-at:')]].{id: id, appId: appId, displayName: displayName, tags: tags}" -o json; then
         sps_json="$QUERY_OUTPUT"
     else
-        record_scan_error "List Azure Service Principals" "$QUERY_ERROR"
+        record_directory_error "List Azure Service Principals" "$QUERY_ERROR"
         return 0
     fi
     if ! valid_directory_json "$sps_json"; then
@@ -422,6 +442,15 @@ check_azure_service_principals() {
 # ─── Output ─────────────────────────────────────────────────────────────────────
 
 generate_summary() {
+    local summary
+    summary=$(build_summary)
+    if [[ "$SKIPPED_DIRECTORY_JSON" != "[]" ]]; then
+        summary+=" [directory checks skipped: $(jq -r '[.[].context | sub("^List Azure "; "")] | join(", ")' <<<"$SKIPPED_DIRECTORY_JSON") (insufficient privileges)]"
+    fi
+    echo "$summary"
+}
+
+build_summary() {
     local parts=()
 
     local azure_rg_count azure_app_count azure_sp_count
@@ -458,6 +487,7 @@ output_json() {
         --arg observed_at "$OBSERVED_AT" \
         --arg subscription_id "$SUBSCRIPTION_ID" \
         --argjson errors "$SCAN_ERRORS_JSON" \
+        --argjson skipped_directory "$SKIPPED_DIRECTORY_JSON" \
         --argjson unknown_rgs "$AZURE_UNKNOWN_RGS_JSON" \
         --argjson deleting_rgs "$AZURE_DELETING_RGS_JSON" \
         --argjson disappeared_rgs "$AZURE_DISAPPEARED_RGS_JSON" \
@@ -483,6 +513,7 @@ output_json() {
                 unknown_age_resource_groups: $unknown_rgs,
                 deleting_resource_groups: $deleting_rgs,
                 disappeared_resource_groups: $disappeared_rgs,
+                skipped_directory_checks: $skipped_directory,
                 ad_applications: $azure_apps,
                 service_principals: $azure_sps
             },
