@@ -179,61 +179,26 @@ jobs:
             exit 1
           fi
 
-  attest-results:
+  create-issues:
     needs: [resolve_branches, govulncheck]
     if: always() && !cancelled() && github.event_name != 'pull_request'
-    name: Attest govulncheck results (${{ matrix.branch }})
     permissions:
       contents: read
-      id-token: write
-      attestations: write
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: ${{ fromJSON(needs.resolve_branches.outputs.branches) }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download scan results
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: govulncheck-results-${{ strategy.job-index }}
-          path: scan-results
-
-      - name: Bundle scan results
-        run: tar -czf govulncheck-results.tar.gz -C scan-results govulncheck-output.txt scan-result.json
-
-      - name: Attest scan results
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: govulncheck-results.tar.gz
-
-      - name: Upload attested results
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: govulncheck-attested-${{ strategy.job-index }}
-          path: govulncheck-results.tar.gz
-          if-no-files-found: error
-          retention-days: 30
-
-  create-issues:
-    needs: [resolve_branches, govulncheck, attest-results]
-    if: always() && !cancelled() && github.event_name != 'pull_request'
-    permissions:
-      contents: read
-      attestations: read
       issues: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout workflow source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Download attested scan results
+      # Without a token or run-id override, download-artifact reads only this
+      # workflow run. Internal reporting does not require public attestation.
+      - name: Download scan results
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: govulncheck-attested-*
+          pattern: govulncheck-results-*
           path: govuln-artifacts
           merge-multiple: false
-        continue-on-error: true
+          digest-mismatch: error
 
       - name: Create or update issues
         env:
