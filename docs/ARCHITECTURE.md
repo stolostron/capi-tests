@@ -159,5 +159,7 @@ OpenShift CI configuration lives in
 - [../AGENTS.md](../AGENTS.md) — documentation index
 - [INTEGRATION.md](INTEGRATION.md) — `cluster-api-installer` integration
 - [TESTING_GUIDELINES.md](TESTING_GUIDELINES.md) — Go testing best practices
+- [upstream-capz/README.md](upstream-capz/README.md) — upstream CAPZ e2e
+  framework analysis, prioritized contribution plan, and test template
 - [DEPENDENCIES.md](DEPENDENCIES.md) — dependency management
 - [CROSS_PLATFORM.md](CROSS_PLATFORM.md) — OS/shell compatibility
