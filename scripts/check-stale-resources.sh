@@ -221,8 +221,11 @@ check_azure_resource_groups() {
             if [[ -z "$created_at" && -z "$lookup_error" ]]; then
                 if azure_query monitor activity-log list --subscription "$SUBSCRIPTION_ID" --resource-group "$rg_name" --offset 90d \
                     --query "[?operationName.value=='Microsoft.Resources/subscriptions/resourceGroups/write'] | sort_by(@, &eventTimestamp) | [0].eventTimestamp" -o json; then
-                    if jq -e '. == null or type == "string"' >/dev/null 2>&1 <<<"$QUERY_OUTPUT"; then
-                        created_at=$(jq -r '. // empty' <<<"$QUERY_OUTPUT")
+                    # Azure CLI may return [] when the activity log has no
+                    # matching events. That means the age is unknown, not that
+                    # the lookup failed.
+                    if jq -e '. == null or . == [] or type == "string"' >/dev/null 2>&1 <<<"$QUERY_OUTPUT"; then
+                        created_at=$(jq -r 'if type == "string" then . else empty end' <<<"$QUERY_OUTPUT")
                     else
                         lookup_error="Activity lookup returned an invalid timestamp response"
                     fi
