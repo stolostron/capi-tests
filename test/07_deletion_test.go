@@ -19,6 +19,9 @@ func cleanupHCPDiagnostics(t *testing.T, config *TestConfig) {
 		diagnosticKubectl(t, config, "delete", diagnosticResource, diagnosticSettingName(config),
 			"--ignore-not-found", "--wait=true", "--timeout="+config.ASOControllerTimeout.String())
 	}
+	if err := EnsureAzureCliLogin(t); err != nil {
+		t.Fatalf("authenticating Azure CLI for diagnostic cleanup: %v", err)
+	}
 	// Release both destinations after finalization even if the Azure read-back fails.
 	if diagnosticResourceGroupExists(t, config) {
 		defer deleteDiagnosticStorage(t, config)
