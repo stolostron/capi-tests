@@ -23,7 +23,9 @@ Groups are classified separately:
   deleted. Only these groups contribute to `stale_found` and `total_count`, along
   with confirmed stale AD applications and service principals.
 - `azure.unknown_age_resource_groups`: verified groups whose age could not be
-  determined, including empty groups. No age above the threshold is inferred.
+  determined, including empty groups and groups with no matching activity-log
+  events. No age above the threshold is inferred: absence of a recent write
+  does not prove a group is abandoned.
 - `azure.deleting_resource_groups`: verified groups with provisioning state
   `Deleting`. These are informational because cleanup is already underway.
 - `azure.disappeared_resource_groups`: groups for which direct revalidation
