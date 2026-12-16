@@ -558,7 +558,6 @@ func ReportProgress(t *testing.T, iteration int, elapsed, remaining, timeout tim
 		elapsed.Round(time.Second),
 		remaining.Round(time.Second),
 		percentage)
-	PrintToTTY("─────────────────────────────────────────────────────────────────────────\n")
 
 	// Also log to test output
 	t.Logf("Waiting iteration %d (elapsed: %v, remaining: %v, %d%%)",

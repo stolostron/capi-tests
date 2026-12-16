@@ -580,8 +580,6 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 
 		iteration++
 
-		PrintToTTY("[%d] Checking deployment status...\n", iteration)
-
 		// Use MonitorCluster to get status dynamically
 		data, err := MonitorCluster(t, context, config.WorkloadClusterNamespace, provisionedClusterName)
 		if err != nil {
@@ -638,6 +636,9 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 			}
 		}
 
+		var statusBlock strings.Builder
+		statusBlock.WriteString("[#] Checking deployment status...\n")
+
 		// Check ControlPlane ready status (works for ARO/ROSA dynamically)
 		if !controlPlaneReady {
 			cpKind := controlPlaneKind
@@ -645,17 +646,17 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 
 			if data.ControlPlane.Ready {
 				controlPlaneReady = true
-				PrintToTTY("[%d] ✅ %s.Ready: true (took %v)\n", iteration, cpKind, elapsed.Round(time.Second))
+				fmt.Fprintf(&statusBlock, "[#] ✅ %s.Ready: true (took %v)\n", cpKind, elapsed.Round(time.Second))
 				t.Logf("%s.Ready=true (took %v)", cpKind, elapsed.Round(time.Second))
 			} else {
 				if cpState != nil && *cpState != "" {
-					PrintToTTY("[%d] ⏳ %s.Ready: false (state: %s)\n", iteration, cpKind, *cpState)
+					fmt.Fprintf(&statusBlock, "[#] ⏳ %s.Ready: false (state: %s)\n", cpKind, *cpState)
 				} else {
-					PrintToTTY("[%d] ⏳ %s.Ready: false\n", iteration, cpKind)
+					fmt.Fprintf(&statusBlock, "[#] ⏳ %s.Ready: false\n", cpKind)
 				}
 			}
 		} else {
-			PrintToTTY("[%d] ✅ %s.Ready: true\n", iteration, controlPlaneKind)
+			fmt.Fprintf(&statusBlock, "[#] ✅ %s.Ready: true\n", controlPlaneKind)
 		}
 
 		// Check MachinePool status (only for providers that use them, like ARO)
@@ -663,7 +664,7 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 			if len(data.MachinePools) == 0 {
 				// No MachinePools (e.g., ROSA with embedded machine pool config)
 				machinePoolReady = true
-				PrintToTTY("[%d] ✅ MachinePool: not applicable (embedded in control plane)\n", iteration)
+				fmt.Fprintf(&statusBlock, "[#] ✅ MachinePool: not applicable (embedded in control plane)\n")
 			} else {
 				// ARO has MachinePools - display first one's status
 				mp := data.MachinePools[0]
@@ -680,14 +681,12 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 
 				if ready {
 					machinePoolReady = true
-					PrintToTTY("[%d] ✅ MachinePool: %s (replicas: %d/%d, took %v)\n",
-						iteration, phase, mp.ReadyReplicas, mp.Replicas, elapsed.Round(time.Second))
+					fmt.Fprintf(&statusBlock, "[#] ✅ MachinePool: %s (replicas: %d/%d, took %v)\n", phase, mp.ReadyReplicas, mp.Replicas, elapsed.Round(time.Second))
 					t.Logf("MachinePool %s replicas=%d/%d (took %v)", phase, mp.ReadyReplicas, mp.Replicas, elapsed.Round(time.Second))
 				} else if phase != "" {
-					PrintToTTY("[%d] ⏳ MachinePool: %s (replicas: %d/%d)\n",
-						iteration, phase, mp.ReadyReplicas, mp.Replicas)
+					fmt.Fprintf(&statusBlock, "[#] ⏳ MachinePool: %s (replicas: %d/%d)\n", phase, mp.ReadyReplicas, mp.Replicas)
 				} else {
-					PrintToTTY("[%d] ⏳ MachinePool: not found yet\n", iteration)
+					fmt.Fprintf(&statusBlock, "[#] ⏳ MachinePool: not found yet\n")
 				}
 
 				// Display provider-specific MachinePool status (e.g., AROMachinePool, ROSAMachinePool)
@@ -704,22 +703,22 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 					statusLine := strings.Join(statusParts, " ")
 
 					if infraReady {
-						PrintToTTY("[%d] ✅ %s: %s\n", iteration, infraKind, statusLine)
+						fmt.Fprintf(&statusBlock, "[#] ✅ %s: %s\n", infraKind, statusLine)
 					} else {
-						PrintToTTY("[%d] ⏳ %s: %s\n", iteration, infraKind, statusLine)
+						fmt.Fprintf(&statusBlock, "[#] ⏳ %s: %s\n", infraKind, statusLine)
 					}
 
 					// Display infrastructure machine pool conditions for better visibility (AROMachinePool, ROSAMachinePool, etc.)
 					if len(mp.Infrastructure.Conditions) > 0 {
 						// Show all conditions when not ready, only non-True when ready
 						if !ready {
-							PrintToTTY("[%d] 📋 %s conditions:\n", iteration, infraKind)
-							PrintToTTY("%s", FormatK8sConditions(mp.Infrastructure.Conditions))
+							fmt.Fprintf(&statusBlock, "[#] 📋 %s conditions:\n", infraKind)
+							statusBlock.WriteString(FormatK8sConditions(mp.Infrastructure.Conditions))
 						} else {
 							nonTrueConditions := FormatNonTrueK8sConditions(mp.Infrastructure.Conditions)
 							if strings.TrimSpace(nonTrueConditions) != "" {
-								PrintToTTY("[%d] ⚠️  %s conditions (not True):\n", iteration, infraKind)
-								PrintToTTY("%s", nonTrueConditions)
+								fmt.Fprintf(&statusBlock, "[#] ⚠️  %s conditions (not True):\n", infraKind)
+								statusBlock.WriteString(nonTrueConditions)
 							}
 						}
 					}
@@ -727,8 +726,14 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 			}
 		} else {
 			if len(data.MachinePools) > 0 {
-				PrintToTTY("[%d] ✅ MachinePool: ready\n", iteration)
+				fmt.Fprintf(&statusBlock, "[#] ✅ MachinePool: ready\n")
 			}
+		}
+
+		// Print the per-poll status lines only when they changed since the last poll;
+		// the progress heartbeat (ReportProgress) still prints every cycle.
+		if blk := statusBlock.String(); statusSnapshot.Changed("poll-status", blk) {
+			PrintToTTY("%s", strings.ReplaceAll(blk, "[#]", fmt.Sprintf("[%d]", iteration)))
 		}
 
 		if stallEnabled {
