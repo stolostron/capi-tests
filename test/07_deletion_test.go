@@ -214,6 +214,7 @@ func TestDeletion_WaitForClusterDeletion(t *testing.T) {
 	}
 
 	var lastStatus DeletionResourceStatus
+	statusSnapshot := NewStatusSnapshot()
 	iteration := 0
 	for {
 		elapsed := time.Since(startTime)
@@ -309,7 +310,12 @@ func TestDeletion_WaitForClusterDeletion(t *testing.T) {
 		}
 
 		// Report detailed deletion progress
-		ReportDeletionProgress(t, iteration, elapsed, remaining, lastStatus)
+		if statusSnapshot.Changed("deletion", FormatDeletionProgress(lastStatus)) {
+			ReportDeletionProgress(t, iteration, elapsed, remaining, lastStatus)
+		} else {
+			// Unchanged: concise heartbeat only
+			ReportProgress(t, iteration, elapsed, remaining, elapsed+remaining)
+		}
 
 		// clusterctl describe on every iteration for live CAPI resource tree
 		if hasClusterctl {

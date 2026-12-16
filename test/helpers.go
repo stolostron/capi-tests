@@ -565,6 +565,28 @@ func ReportProgress(t *testing.T, iteration int, elapsed, remaining, timeout tim
 		iteration, elapsed.Round(time.Second), remaining.Round(time.Second), percentage)
 }
 
+// StatusSnapshot remembers the last detailed status block printed per key so
+// polling loops can print the multi-line block only when it changes, while
+// continuing to print the concise progress heartbeat every cycle.
+type StatusSnapshot struct {
+	last map[string]string
+}
+
+// NewStatusSnapshot creates an empty StatusSnapshot.
+func NewStatusSnapshot() *StatusSnapshot {
+	return &StatusSnapshot{last: make(map[string]string)}
+}
+
+// Changed reports whether text differs from the last value recorded for key
+// (the first call for a key always reports true) and records text as the new snapshot.
+func (s *StatusSnapshot) Changed(key, text string) bool {
+	if prev, ok := s.last[key]; ok && prev == text {
+		return false
+	}
+	s.last[key] = text
+	return true
+}
+
 // IsKubectlApplySuccess checks if kubectl apply output indicates success.
 // kubectl apply may return non-zero exit codes even when operations succeed,
 // particularly when resources are "unchanged".

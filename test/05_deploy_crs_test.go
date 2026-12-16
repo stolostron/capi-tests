@@ -548,6 +548,7 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 		}
 	}
 
+	statusSnapshot := NewStatusSnapshot()
 	iteration := 0
 	for {
 		elapsed := time.Since(startTime)
@@ -801,13 +802,16 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 		// Display control plane conditions
 		if len(data.ControlPlane.Conditions) > 0 {
 			if !controlPlaneReady {
-				// Not ready yet: show all conditions
-				PrintToTTY("[%d] 📋 %s conditions:\n", iteration, controlPlaneKind)
-				PrintToTTY("%s", FormatK8sConditions(data.ControlPlane.Conditions))
+				// Not ready yet: show all conditions (only when changed since last poll)
+				conditions := FormatK8sConditions(data.ControlPlane.Conditions)
+				if statusSnapshot.Changed("controlplane-conditions", conditions) {
+					PrintToTTY("[%d] 📋 %s conditions:\n", iteration, controlPlaneKind)
+					PrintToTTY("%s", conditions)
+				}
 			} else {
 				// Ready: show only non-True conditions to highlight any lingering issues
 				nonTrueConditions := FormatNonTrueK8sConditions(data.ControlPlane.Conditions)
-				if strings.TrimSpace(nonTrueConditions) != "" {
+				if strings.TrimSpace(nonTrueConditions) != "" && statusSnapshot.Changed("controlplane-nontrue-conditions", nonTrueConditions) {
 					PrintToTTY("[%d] ⚠️  %s conditions (not True):\n", iteration, controlPlaneKind)
 					PrintToTTY("%s", nonTrueConditions)
 				}
@@ -816,7 +820,7 @@ func TestDeployment_WaitForControlPlane(t *testing.T) {
 
 		// Display infrastructure resource progress
 		infraStatus := GetInfrastructureResourceStatusFromK8sConditions(data.Infrastructure.Resources, data.Infrastructure.Conditions)
-		if infraStatus.TotalResources > 0 {
+		if infraStatus.TotalResources > 0 && statusSnapshot.Changed("infrastructure", FormatInfrastructureProgress(infraStatus)) {
 			ReportInfrastructureProgress(t, iteration, elapsed, remaining, infraStatus)
 		}
 
@@ -1197,6 +1201,7 @@ func TestDeployment_VerifyInfrastructureResources(t *testing.T) {
 	PrintToTTY("Timeout: %v | Poll interval: %v\n\n", timeout, pollInterval)
 	t.Logf("Waiting for NetworkInfrastructureReady (namespace: %s, timeout: %v)...", config.WorkloadClusterNamespace, timeout)
 
+	statusSnapshot := NewStatusSnapshot()
 	iteration := 0
 	for {
 		elapsed := time.Since(startTime)
@@ -1249,8 +1254,10 @@ func TestDeployment_VerifyInfrastructureResources(t *testing.T) {
 			continue
 		}
 
-		// Display infrastructure progress
-		ReportInfrastructureProgress(t, iteration, elapsed, remaining, infraStatus)
+		// Display infrastructure progress (detailed block only when changed)
+		if statusSnapshot.Changed("infrastructure", FormatInfrastructureProgress(infraStatus)) {
+			ReportInfrastructureProgress(t, iteration, elapsed, remaining, infraStatus)
+		}
 
 		// Check NetworkInfrastructureReady condition
 		for _, cond := range infraStatus.Conditions {
